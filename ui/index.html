@@ -6,7 +6,7 @@
   <title>Mex Player</title>
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="stylesheet" href="fontawesome.min.css">
-  <link rel="stylesheet" href="style.css?v=1.7.1">
+  <link rel="stylesheet" href="style.css?v=1.7.2">
 </head>
 <body>
 
@@ -32,7 +32,7 @@
           </svg>
         </div>
         <span class="brand-name">Mex Player</span>
-        <span class="badge-brand" id="titlebarVersionBadge">v1.7.1</span>
+        <span class="badge-brand" id="titlebarVersionBadge">v1.7.2</span>
       </div>
     </div>
 
@@ -336,12 +336,22 @@
         <!-- VK Added Albums & Playlists Shelf -->
         <div class="vk-playlists-section" id="vkPlaylistsSection" style="display:none">
           <div class="vk-playlists-head">
-            <div class="vk-playlists-title"><i class="fa-solid fa-compact-disc"></i> Альбомы и плейлисты VK <span class="badge" id="vkPlaylistsCount">0</span></div>
-            <button class="btn-ghost" style="padding:5px 10px;font-size:11.5px" onclick="loadVkPlaylists(true)" title="Обновить список альбомов">
-              <i class="fa-solid fa-arrows-rotate"></i>
-            </button>
+            <div class="vk-playlists-title"><i class="fa-solid fa-compact-disc"></i> Альбомы и плейлисты VK <span class="vk-pl-count-pill" id="vkPlaylistsCount">0</span></div>
+            <div class="vk-pl-nav-controls">
+              <button class="vk-pl-nav-btn" id="btnPlScrollLeft" onclick="scrollVkPlaylists(-1)" title="Прокрутить влево">
+                <i class="fa-solid fa-chevron-left"></i>
+              </button>
+              <button class="vk-pl-nav-btn" id="btnPlScrollRight" onclick="scrollVkPlaylists(1)" title="Прокрутить вправо">
+                <i class="fa-solid fa-chevron-right"></i>
+              </button>
+              <button class="vk-pl-nav-btn" onclick="loadVkPlaylists(true)" title="Обновить список альбомов">
+                <i class="fa-solid fa-arrows-rotate"></i>
+              </button>
+            </div>
           </div>
-          <div class="vk-playlists-row" id="vkPlaylistsRow"></div>
+          <div class="vk-playlists-wrap" id="vkPlaylistsWrap">
+            <div class="vk-playlists-row" id="vkPlaylistsRow"></div>
+          </div>
         </div>
 
         <!-- Active Album / Playlist Header Bar -->
@@ -909,7 +919,7 @@
               <i class="fa-solid fa-cloud-arrow-down"></i>
             </div>
             <div style="flex:1">
-              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.7.1</span></h3>
+              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.7.2</span></h3>
               <p class="settings-card-desc" id="updateStatusText">Автоматическая проверка новых релизов на GitHub включена.</p>
             </div>
           </div>
@@ -1347,6 +1357,6 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=1.7.1"></script>
+  <script src="app.js?v=1.7.2"></script>
 </body>
 </html>

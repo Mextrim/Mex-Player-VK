@@ -3724,6 +3724,44 @@ function renderVkPlaylistsShelf() {
     frag.appendChild(card);
   });
   row.appendChild(frag);
+  bindVkPlaylistsScroll();
+  updateVkPlaylistsNavState();
+}
+
+function scrollVkPlaylists(dir) {
+  const row = document.getElementById('vkPlaylistsRow');
+  if (!row) return;
+  const step = Math.max(300, Math.round(row.clientWidth * 0.72));
+  row.scrollBy({ left: dir * step, behavior: 'smooth' });
+}
+
+function updateVkPlaylistsNavState() {
+  const row = document.getElementById('vkPlaylistsRow');
+  const wrap = document.getElementById('vkPlaylistsWrap');
+  const btnL = document.getElementById('btnPlScrollLeft');
+  const btnR = document.getElementById('btnPlScrollRight');
+  if (!row) return;
+  const atStart = row.scrollLeft <= 4;
+  const atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
+  if (btnL) btnL.disabled = atStart;
+  if (btnR) btnR.disabled = atEnd;
+  if (wrap) {
+    wrap.classList.toggle('fade-left', !atStart);
+    wrap.classList.toggle('fade-right', !atEnd);
+  }
+}
+
+function bindVkPlaylistsScroll() {
+  const row = document.getElementById('vkPlaylistsRow');
+  if (!row || row.dataset.scrollBound) return;
+  row.dataset.scrollBound = '1';
+  row.addEventListener('scroll', updateVkPlaylistsNavState, { passive: true });
+  row.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && row.scrollWidth > row.clientWidth) {
+      e.preventDefault();
+      row.scrollLeft += e.deltaY * 1.15;
+    }
+  }, { passive: false });
 }
 
 async function openVkPlaylist(pl) {

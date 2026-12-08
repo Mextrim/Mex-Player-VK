@@ -4826,16 +4826,136 @@ body.android-app .track-act-btn:active {
   color: var(--accent);
 }
 
+.vk-pl-count-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.vk-pl-nav-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vk-pl-nav-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+}
+
+.vk-pl-nav-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-card));
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: scale(1.06);
+}
+
+.vk-pl-nav-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.vk-playlists-wrap {
+  position: relative;
+}
+
+.vk-playlists-wrap::before,
+.vk-playlists-wrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 12px;
+  width: 34px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.vk-playlists-wrap::before {
+  left: 0;
+  background: linear-gradient(90deg, var(--bg-main) 0%, transparent 100%);
+}
+
+.vk-playlists-wrap::after {
+  right: 0;
+  background: linear-gradient(270deg, var(--bg-main) 0%, transparent 100%);
+}
+
+.vk-playlists-wrap.fade-left::before,
+.vk-playlists-wrap.fade-right::after {
+  opacity: 1;
+}
+
 .vk-playlists-row {
   display: flex;
   gap: 12px;
   overflow-x: auto;
-  padding: 2px 2px 10px;
-  scrollbar-width: thin;
+  overflow-y: hidden;
+  padding: 4px 2px 12px;
+  scroll-behavior: smooth;
+  scroll-snap-type: x proximity;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--accent) 45%, transparent) transparent;
+}
+
+.vk-playlists-row::-webkit-scrollbar {
+  height: 5px;
+}
+
+.vk-playlists-row::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 999px;
+}
+
+.vk-playlists-row::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--accent) 48%, rgba(255, 255, 255, 0.16));
+  border-radius: 999px;
+  transition: background-color 0.2s ease;
+}
+
+.vk-playlists-row::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+}
+
+.vk-playlists-row::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+[data-theme="light"] .vk-playlists-row::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="light"] .vk-playlists-row::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--accent) 55%, rgba(15, 23, 42, 0.18));
+}
+
+body.android-app .vk-playlists-row::-webkit-scrollbar {
+  display: none;
+}
+
+body.android-app .vk-playlists-row {
+  scrollbar-width: none;
 }
 
 .vk-pl-card {
+  scroll-snap-align: start;
   flex: 0 0 144px;
   width: 144px;
   padding: 9px;
