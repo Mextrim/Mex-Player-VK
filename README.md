@@ -5,11 +5,11 @@
 # Mex Player
 
 **Быстрый и стильный музыкальный плеер для Windows, Android и Android Auto**  
-VK Музыка • 60+ радиостанций с выбором качества • 10-полосный эквалайзер • Виджеты OBS • Discord Rich Presence • Автообновление
+VK Музыка • Офлайн-кэш на Android • Скачивание MP3 • 60+ радиостанций • 8 полных тем • 10-полосный эквалайзер • Виджеты OBS • Discord Rich Presence • Автообновление
 
 [![Release](https://img.shields.io/github/v/release/Mextrim/Mex-Player-VK?style=for-the-badge&color=2787F5&label=Релиз)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
-[![Windows](https://img.shields.io/badge/Windows-VKPlayer.exe%20(2.9%20MB)-00D4FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
-[![Android](https://img.shields.io/badge/Android-MexPlayer.apk%20(1.3%20MB)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-VKPlayer.exe%20(3.5%20MB)-00D4FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
+[![Android](https://img.shields.io/badge/Android-MexPlayer.apk%20(1.5%20MB)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
 [![Android Auto](https://img.shields.io/badge/Android%20Auto-Поддерживается-7C3AED?style=for-the-badge&logo=androidauto&logoColor=white)](#-android--android-auto)
 
 <br/>
@@ -22,15 +22,49 @@ VK Музыка • 60+ радиостанций с выбором качест�
 
 ---
 
+## 📸 Скриншоты
+
+### 💻 Windows (ПК)
+
+<p align="center">
+  <img src="promo/screenshot_pc_home.png" alt="Mex Player — Главная на Windows" width="100%" />
+</p>
+
+| Радио & Миксы (60+ станций) | Студия виджетов OBS (10 стилей) |
+|:---:|:---:|
+| <img src="promo/screenshot_pc_radio.png" alt="Радиостанции на Windows" width="100%" /> | <img src="promo/screenshot_pc_obs.png" alt="Студия виджетов OBS" width="100%" /> |
+
+### 📱 Android
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center"><img src="promo/screenshot_android_home.png" alt="Mex Player Android — Главная" width="240" /><br/><sub><b>Главная и Чарты VK</b></sub></td>
+      <td align="center"><img src="promo/screenshot_android_radio.png" alt="Mex Player Android — Радио" width="240" /><br/><sub><b>60+ Радиостанций</b></sub></td>
+      <td align="center"><img src="promo/screenshot_android_local.png" alt="Mex Player Android — Локальная музыка и Кэш" width="240" /><br/><sub><b>Офлайн-кэш и Локальные файлы</b></sub></td>
+    </tr>
+  </table>
+</div>
+
+### 🚗 Android Auto
+
+<p align="center">
+  <img src="promo/screenshot_android_auto_preview.png" alt="Mex Player в Android Auto" width="88%" />
+</p>
+
+---
+
 ## ✨ Главные возможности
 
 | Возможность | Windows (ПК) | Android | Android Auto |
 |---|:---:|:---:|:---:|
 | 🎵 **VK Музыка** (Чарты, Поиск, Моя музыка, добавление треков) | ✅ | ✅ | ✅ |
+| ☁️ **Офлайн-кэш VK Музыки** (прослушивание без интернета) | — | ✅ | ✅ |
+| ⬇️ **Скачивание треков VK в MP3** (`Исполнитель - Название.mp3`) | ✅ | ✅ | — |
 | 📻 **60+ радиостанций** с выбором качества (`32k`–`320k` / HLS) | ✅ | ✅ | ✅ |
 | 🎚️ **10-полосный эквалайзер** + пресеты | ✅ | ✅ | — |
 | 📂 **Локальные треки** (музыка с диска / памяти телефона) | ✅ | ✅ | ✅ |
-| 🎨 **Темы оформления** (Midnight, Cyberpunk, Emerald, Amethyst и др.) | ✅ | ✅ | — |
+| 🎨 **8 полных тем оформления** (Midnight, Cyberpunk, Emerald, Amethyst, Sunset, Arctic Light, Material, Flat) | ✅ | ✅ | — |
 | 🌙 **Таймер сна, Очередь, Визуализатор, экран «Сейчас играет»** | ✅ | ✅ | — |
 | 🔄 **Автообновление через GitHub Releases** | ✅ | ✅ | — |
 | 🎥 **10 стилей виджетов для OBS Studio** + `current_track.txt` | ✅ | — | — |
@@ -40,12 +74,12 @@ VK Музыка • 60+ радиостанций с выбором качест�
 
 ## 💻 Версия для Windows (ПК)
 
-- **Один автономный файл `VKPlayer.exe` (~2.9 МБ)** — не требует установки, распаковки или лишних папок. Просто скачайте и запустите.
-- **Мгновенный старт** — все ресурсы, шрифты и логотипы радиостанций встроены внутрь и загружаются из памяти.
-- **Чарты и медиатека VK** — Россия Топ-100, СНГ Топ-100, Новинки VK, Популярное, живой поиск, добавление треков к себе на страницу и скачивание MP3.
+- **Один автономный файл `VKPlayer.exe` (~3.5 МБ)** — не требует установки, распаковки или лишних папок. Просто скачайте и запустите.
+- **Мгновенный старт** — все ресурсы, шрифты, иконки и логотипы радиостанций встроены внутрь и загружаются из памяти.
+- **Чарты, медиатека VK и скачивание MP3** — Россия Топ-100, СНГ Топ-100, Новинки VK, Популярное, живой поиск, добавление треков к себе на страницу и прямое скачивание MP3 в папку `Музыка\Mex Player\`.
 - **60+ FM и онлайн-радиостанций** — Европа Плюс, Радио Рекорд (все тематические каналы), DFM, Новое Радио, Наше Радио, MAXIMUM, Chillhop, Супердискотека 90-х и др. с индивидуальным выбором качества для каждой станции.
 - **Студия виджетов для OBS** — 10 готовых стилей (*Vinyl, Dynamic Pill, Cyberpunk Neon, Frosted Glass, Retro Cassette, 8-Bit Arcade, Spectrum, Spotify Dark, Apple Glow, Ticker*), настройка цвета и масштаба, поддержка радио (`РАДИО • LIVE` + битрейт) и текстовый файл `current_track.txt`.
-- **Discord Rich Presence** — отображает играющий трек или название радиостанции прямо в статусе Discord.
+- **Discord Rich Presence** — отображает играющий трек, обложку или название радиостанции прямо в статусе Discord.
 - **Автообновление** — при выходе нового релиза плеер сам предложит обновиться, скачает новый `VKPlayer.exe` и перезапустится.
 
 ### ⌨️ Горячие клавиши (ПК)
@@ -63,8 +97,10 @@ VK Музыка • 60+ радиостанций с выбором качест�
 
 ## 📱 Android + Android Auto
 
-- **Компактный `MexPlayer.apk` (~1.3 МБ)** для Android 7.0 – 15 (API 24+).
-- **Весь функционал ПК-версии в кармане** — VK Музыка, все 60 радиостанций с выбором качества, локальные треки с памяти телефона, 10-полосный эквалайзер, темы, очередь и скачивание MP3 в папку `Downloads`.
+- **Компактный `MexPlayer.apk` (~1.5 МБ)** для Android 7.0 – 15 (API 24+).
+- **Офлайн-кэш VK Музыки** — сохраняйте отдельные треки или всю медиатеку в локальный кэш и слушайте музыку без интернета с плавной перемоткой.
+- **Скачивание треков VK в MP3** — сохранение файлов `Исполнитель - Название.mp3` в папку `Download/Mex Player/` (из кэша — мгновенно и даже офлайн).
+- **Быстрый интерфейс 60+ FPS** — плавная прокрутка, перемотка прямо в мини-плеере и на полноэкранном экране «Сейчас играет» (на радио перемотка скрыта), 8 полных тем с окрашиванием системных панелей.
 - **Удобный вход через VK ID** — встроенное окно авторизации с автоматическим перехватом токена.
 - **Фоновое воспроизведение** — музыка и радио не останавливаются при блокировке экрана, в шторке доступно управление (`Назад` / `Пауза` / `Вперёд`).
 - **Нативная поддержка Android Auto**:
