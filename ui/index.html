@@ -869,7 +869,7 @@
               <i class="fa-solid fa-cloud-arrow-down"></i>
             </div>
             <div style="flex:1">
-              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.6.0</span></h3>
+              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.6.1</span></h3>
               <p class="settings-card-desc" id="updateStatusText">Автоматическая проверка новых релизов на GitHub включена.</p>
             </div>
           </div>
@@ -1038,7 +1038,7 @@
         </button>
       </div>
 
-      <div class="playback-row">
+      <div class="playback-row" id="playbackRow">
         <span class="time-label" id="currentTimeLabel">0:00</span>
         <div class="seekbar-container" id="seekbarContainer" onclick="seek(event)" onmousemove="handleSeekHover(event)">
           <div class="seekbar-bg">
@@ -1047,6 +1047,9 @@
           <div class="seekbar-thumb" id="seekbarThumb"></div>
         </div>
         <span class="time-label" id="durationLabel">0:00</span>
+      </div>
+      <div class="radio-live-bar" id="radioLiveBar">
+        <span class="live-badge-time"><span class="live-pulse-dot"></span>ПРЯМОЙ ЭФИР • LIVE</span>
       </div>
     </div>
 
@@ -1125,6 +1128,21 @@
         <div class="np-badge" id="npBadge"><i class="fa-solid fa-music"></i> СЕЙЧАС ИГРАЕТ</div>
         <h1 class="np-title" id="npTitle">Mex Player</h1>
         <p class="np-artist" id="npArtist">Выберите трек</p>
+        <div class="np-playback-row" id="npPlaybackRow">
+          <div class="seekbar-container np-seekbar" id="npSeekbarContainer" onclick="seek(event, 'npSeekbarContainer')">
+            <div class="seekbar-bg">
+              <div class="seekbar-fill" id="npSeekbarFill"></div>
+            </div>
+            <div class="seekbar-thumb" id="npSeekbarThumb"></div>
+          </div>
+          <div class="np-time-row">
+            <span class="time-label" id="npCurrentTime">0:00</span>
+            <span class="time-label" id="npDuration">0:00</span>
+          </div>
+        </div>
+        <div class="np-live-pill" id="npLivePill">
+          <span class="live-pulse-dot"></span> ПРЯМОЙ ЭФИР • LIVE
+        </div>
         <div class="np-controls">
           <button class="ctrl-btn" id="btnNpShuffle" onclick="toggleShuffle()"><i class="fa-solid fa-shuffle"></i></button>
           <button class="ctrl-btn" onclick="prevTrack()"><i class="fa-solid fa-backward-step"></i></button>

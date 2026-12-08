@@ -1446,31 +1446,130 @@ function prevTrack() {
   playTrack(currentPlaylist[currentIndex]);
 }
 
-function seek(e) {
-  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration)) {
+let isSeekingDrag = false;
+
+function isCurrentTrackRadio() {
+  return !!(currentTrack && (currentTrack.isRadio || (!currentTrack.duration && !(audio.duration && isFinite(audio.duration) && audio.duration > 0))));
+}
+
+function getEffectiveAudioDuration() {
+  if (audio.duration && isFinite(audio.duration) && audio.duration > 0) return audio.duration;
+  if (currentTrack && currentTrack.duration > 0) return currentTrack.duration;
+  return 0;
+}
+
+function seekToClientX(clientX, containerId = 'seekbarContainer', commitAudio = true) {
+  if (isCurrentTrackRadio()) return;
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  const rect = container.getBoundingClientRect();
+  if (!rect.width) return;
+  const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  const dur = getEffectiveAudioDuration();
+  const pct = `${ratio * 100}%`;
+  if (seekbarFill) seekbarFill.style.width = pct;
+  if (seekbarThumb) seekbarThumb.style.left = pct;
+  const npFill = document.getElementById('npSeekbarFill');
+  const npThumb = document.getElementById('npSeekbarThumb');
+  if (npFill) npFill.style.width = pct;
+  if (npThumb) npThumb.style.left = pct;
+  if (dur > 0) {
+    const tStr = formatTime(ratio * dur);
+    if (currentTimeLabel) currentTimeLabel.textContent = tStr;
+    const npCur = document.getElementById('npCurrentTime');
+    if (npCur) npCur.textContent = tStr;
+    if (commitAudio && audio.duration && isFinite(audio.duration)) {
+      audio.currentTime = ratio * audio.duration;
+      syncTrackState(null, true);
+    }
+  }
+}
+
+function seek(e, containerId = 'seekbarContainer') {
+  if (isCurrentTrackRadio()) {
     return; // Don't seek live streams
   }
-  const container = document.getElementById('seekbarContainer');
-  const rect = container.getBoundingClientRect();
-  const clickX = e.clientX - rect.left;
-  const ratio = Math.max(0, Math.min(1, clickX / rect.width));
-  if (audio.duration) {
-    audio.currentTime = ratio * audio.duration;
-    syncTrackState(null, true);
-  }
+  const clientX = (e.touches && e.touches[0]) ? e.touches[0].clientX
+    : (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0].clientX
+    : e.clientX;
+  if (typeof clientX !== 'number') return;
+  seekToClientX(clientX, containerId, true);
+}
+
+function bindSeekbarDrag(containerId) {
+  const el = document.getElementById(containerId);
+  if (!el || el.dataset.dragBound) return;
+  el.dataset.dragBound = '1';
+
+  const onStart = (clientX) => {
+    if (isCurrentTrackRadio()) return;
+    isSeekingDrag = true;
+    el.classList.add('dragging');
+    seekToClientX(clientX, containerId, false);
+  };
+  const onMove = (clientX) => {
+    if (!isSeekingDrag) return;
+    seekToClientX(clientX, containerId, false);
+  };
+  const onEnd = (clientX) => {
+    if (!isSeekingDrag) return;
+    isSeekingDrag = false;
+    el.classList.remove('dragging');
+    if (typeof clientX === 'number') {
+      seekToClientX(clientX, containerId, true);
+    }
+  };
+
+  el.addEventListener('touchstart', (e) => {
+    if (e.touches && e.touches[0]) {
+      e.stopPropagation();
+      onStart(e.touches[0].clientX);
+    }
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (isSeekingDrag && e.touches && e.touches[0]) {
+      e.preventDefault();
+      e.stopPropagation();
+      onMove(e.touches[0].clientX);
+    }
+  }, { passive: false });
+  el.addEventListener('touchend', (e) => {
+    if (isSeekingDrag) {
+      const cx = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0].clientX : undefined;
+      onEnd(cx);
+    }
+  }, { passive: true });
+  el.addEventListener('touchcancel', () => {
+    isSeekingDrag = false;
+    el.classList.remove('dragging');
+  }, { passive: true });
+
+  el.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || isCurrentTrackRadio()) return;
+    onStart(e.clientX);
+    const mm = (ev) => onMove(ev.clientX);
+    const mu = (ev) => {
+      window.removeEventListener('mousemove', mm);
+      window.removeEventListener('mouseup', mu);
+      onEnd(ev.clientX);
+    };
+    window.addEventListener('mousemove', mm);
+    window.addEventListener('mouseup', mu);
+  });
 }
 
 function handleSeekHover(e) {
   const container = document.getElementById('seekbarContainer');
-  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration)) {
+  if (isCurrentTrackRadio()) {
     container.title = "Прямой эфир (Live stream)";
     return;
   }
   const rect = container.getBoundingClientRect();
   const hoverX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
   const ratio = hoverX / rect.width;
-  if (audio.duration) {
-    container.title = formatTime(ratio * audio.duration);
+  const dur = getEffectiveAudioDuration();
+  if (dur > 0) {
+    container.title = formatTime(ratio * dur);
   }
 }
 
@@ -1648,26 +1747,29 @@ audio.addEventListener('error', () => {
 });
 
 audio.addEventListener('timeupdate', () => {
-  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration)) {
-    if (!durationLabel.querySelector('.live-badge-time')) {
-      durationLabel.innerHTML = '<span class="live-badge-time"><span class="live-pulse-dot"></span>LIVE</span>';
-    }
-    if (!currentTimeLabel.querySelector('.live-onair-label')) {
-      currentTimeLabel.innerHTML = '<span class="live-onair-label">В ЭФИРЕ</span>';
-    }
-    seekbarFill.style.width = '100%';
-    seekbarFill.style.background = 'linear-gradient(90deg, #ff4d6d, #2787f5)';
+  if (isCurrentTrackRadio()) {
     if (Date.now() - lastSyncTime > 2000) {
       syncTrackState();
     }
     return;
   }
+  if (isSeekingDrag) return;
   seekbarFill.style.background = '';
-  if (audio.duration) {
-    const ratio = (audio.currentTime / audio.duration) * 100;
-    seekbarFill.style.width = `${ratio}%`;
-    seekbarThumb.style.left = `${ratio}%`;
-    currentTimeLabel.textContent = formatTime(audio.currentTime);
+  const dur = getEffectiveAudioDuration();
+  if (dur > 0) {
+    const ratio = Math.max(0, Math.min(100, (audio.currentTime / dur) * 100));
+    const pct = `${ratio}%`;
+    seekbarFill.style.width = pct;
+    seekbarThumb.style.left = pct;
+    const tStr = formatTime(audio.currentTime);
+    currentTimeLabel.textContent = tStr;
+
+    const npFill = document.getElementById('npSeekbarFill');
+    const npThumb = document.getElementById('npSeekbarThumb');
+    const npCur = document.getElementById('npCurrentTime');
+    if (npFill) npFill.style.width = pct;
+    if (npThumb) npThumb.style.left = pct;
+    if (npCur) npCur.textContent = tStr;
 
     if (Date.now() - lastSyncTime > 1000) {
       syncTrackState();
@@ -1677,11 +1779,15 @@ audio.addEventListener('timeupdate', () => {
 });
 
 audio.addEventListener('loadedmetadata', () => {
-  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration)) {
-    durationLabel.innerHTML = '<span class="live-badge-time"><span class="live-pulse-dot"></span>LIVE</span>';
-    currentTimeLabel.innerHTML = '<span class="live-onair-label">В ЭФИРЕ</span>';
+  const dur = getEffectiveAudioDuration();
+  if (isCurrentTrackRadio()) {
+    const playerBar = document.querySelector('.player-bar');
+    if (playerBar) playerBar.classList.add('radio-mode');
   } else {
-    durationLabel.textContent = formatTime(audio.duration || currentTrack.duration || 0);
+    const dStr = formatTime(dur);
+    durationLabel.textContent = dStr;
+    const npDur = document.getElementById('npDuration');
+    if (npDur) npDur.textContent = dStr;
   }
 });
 
@@ -1712,19 +1818,17 @@ audio.addEventListener('ended', () => {
 
 // Update UI
 function updatePlayerUI() {
+  const playerBarEl = document.querySelector('.player-bar');
   if (currentTrack) {
-    if (currentTrack.isRadio || !currentTrack.duration) {
+    const radioMode = isCurrentTrackRadio();
+    if (playerBarEl) playerBarEl.classList.toggle('radio-mode', radioMode);
+    if (radioMode) {
       trackTitle.innerHTML = `<span class="radio-live-tag"><span class="live-dot"></span>LIVE</span>${escapeHtml(currentTrack.title)}`;
       trackArtist.textContent = currentTrack.album || "🔴 Прямой эфир";
       trackCoverImg.src = currentTrack.cover;
       trackCoverImg.onerror = function() {
         this.src = getFallbackCover(currentTrack.title, currentTrack.artist);
       };
-
-      durationLabel.innerHTML = '<span class="live-badge-time"><span class="live-pulse-dot"></span>LIVE</span>';
-      currentTimeLabel.innerHTML = '<span class="live-onair-label">В ЭФИРЕ</span>';
-      seekbarFill.style.width = '100%';
-      seekbarFill.style.background = 'linear-gradient(90deg, #ff4d6d, #2787f5)';
     } else {
       trackTitle.textContent = currentTrack.title;
       trackArtist.textContent = currentTrack.artist;
@@ -1733,7 +1837,12 @@ function updatePlayerUI() {
         this.src = getFallbackCover(currentTrack.title, currentTrack.artist);
       };
       seekbarFill.style.background = '';
-      durationLabel.textContent = formatTime(currentTrack.duration || audio.duration || 0);
+      const dur = getEffectiveAudioDuration();
+      durationLabel.textContent = formatTime(dur);
+      const ratio = dur > 0 ? Math.max(0, Math.min(100, (audio.currentTime / dur) * 100)) : 0;
+      seekbarFill.style.width = `${ratio}%`;
+      seekbarThumb.style.left = `${ratio}%`;
+      currentTimeLabel.textContent = formatTime(audio.currentTime || 0);
     }
 
     const btnLike = document.getElementById('btnLikeCurrent');
@@ -2085,6 +2194,8 @@ function renderTrackList(tracks, targetElementId) {
   }
 
   const allowAddVk = targetElementId !== 'myMusicTrackList' && targetElementId !== 'localTrackList';
+  const frag = document.createDocumentFragment();
+  const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
 
   tracks.forEach((track, index) => {
     const isPlayingCurrent = isTrackMatchingCurrent(track);
@@ -2102,7 +2213,6 @@ function renderTrackList(tracks, targetElementId) {
     const canAddToVk = allowAddVk && !track.isRadio && track.owner_id && track.id;
     const alreadyInMy = canAddToVk && isTrackInMyMusic(track);
     const coverPlayIcon = isPlayingCurrent && isPlaying ? 'fa-pause' : 'fa-play';
-    const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
     const canCacheOffline = isAndroid && !track.isRadio && track.src && !String(track.id || '').startsWith('local-');
     const isCached = canCacheOffline && isTrackCached(track);
     const canDownloadMp3 = !track.isRadio && track.src && !String(track.id || '').startsWith('local-');
@@ -2110,7 +2220,7 @@ function renderTrackList(tracks, targetElementId) {
     row.innerHTML = `
       <div class="track-num ${rankClass}">${index + 1}</div>
       <div class="track-cover">
-        <img src="${track.cover || ''}" alt="cover" onerror="this.src=getFallbackCover('${escapeXml(track.title)}', '${escapeXml(track.artist)}')">
+        <img src="${track.cover || ''}" alt="cover" loading="lazy" decoding="async" onerror="this.src=getFallbackCover('${escapeXml(track.title)}', '${escapeXml(track.artist)}')">
         <div class="track-cover-play" title="${isPlayingCurrent && isPlaying ? 'Пауза' : 'Воспроизвести'}">
           <i class="fa-solid ${coverPlayIcon}"></i>
         </div>
@@ -2162,8 +2272,9 @@ function renderTrackList(tracks, targetElementId) {
       }
     });
 
-    container.appendChild(row);
+    frag.appendChild(row);
   });
+  container.appendChild(frag);
 }
 
 function isTrackMatchingCurrent(track) {
@@ -3883,6 +3994,21 @@ function updateNowPlayingOverlay() {
       ? '<i class="fa-solid fa-tower-broadcast"></i> ПРЯМОЙ ЭФИР'
       : '<i class="fa-solid fa-music"></i> СЕЙЧАС ИГРАЕТ';
   }
+  const overlayEl = document.getElementById('nowPlayingOverlay');
+  const radioMode = isCurrentTrackRadio();
+  if (overlayEl) overlayEl.classList.toggle('radio-mode', radioMode);
+  if (!radioMode) {
+    const dur = getEffectiveAudioDuration();
+    const ratio = dur > 0 ? Math.max(0, Math.min(100, (audio.currentTime / dur) * 100)) : 0;
+    const npFill = document.getElementById('npSeekbarFill');
+    const npThumb = document.getElementById('npSeekbarThumb');
+    const npCur = document.getElementById('npCurrentTime');
+    const npDur = document.getElementById('npDuration');
+    if (npFill) npFill.style.width = `${ratio}%`;
+    if (npThumb) npThumb.style.left = `${ratio}%`;
+    if (npCur) npCur.textContent = formatTime(audio.currentTime || 0);
+    if (npDur) npDur.textContent = formatTime(dur);
+  }
   const coverSrc = currentTrack.cover || document.getElementById('trackCoverImg')?.src || '';
   if (npCover && coverSrc) {
     npCover.onerror = function() {
@@ -3986,6 +4112,8 @@ function initApp() {
       loadVkCharts('top100');
       loadSavedSession();
       loadCachedTracks(false);
+      bindSeekbarDrag('seekbarContainer');
+      bindSeekbarDrag('npSeekbarContainer');
 
       if (!window.MexAndroid && !document.body.classList.contains('android-app')) {
         const syncDiscordStatus = () => {

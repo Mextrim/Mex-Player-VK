@@ -4279,3 +4279,281 @@ body.android-app .pc-only {
   margin-left: 5px;
   vertical-align: middle;
 }
+
+/* ==========================================================================
+   VK TRACK SEEKING vs RADIO (NO SEEKBAR) + ANDROID 60FPS UI POLISH
+   ========================================================================== */
+.radio-live-bar {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.player-bar.radio-mode .playback-row {
+  display: none !important;
+}
+
+.player-bar.radio-mode .radio-live-bar {
+  display: flex !important;
+}
+
+/* Fullscreen Now Playing Seekbar */
+.np-playback-row {
+  width: 100%;
+  max-width: 420px;
+  margin: 18px 0 6px;
+}
+
+.np-seekbar {
+  height: 24px;
+  touch-action: none;
+}
+
+.np-seekbar .seekbar-bg {
+  height: 5px;
+  border-radius: 999px;
+}
+
+.np-seekbar .seekbar-thumb {
+  width: 14px;
+  height: 14px;
+  opacity: 1 !important;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.np-seekbar.dragging .seekbar-thumb,
+.seekbar-container.dragging .seekbar-thumb {
+  opacity: 1 !important;
+  transform: translate(-50%, -50%) scale(1.25) !important;
+}
+
+.np-time-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.np-live-pill {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 14px 0 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #f87171;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+}
+
+.now-playing-overlay.radio-mode .np-playback-row {
+  display: none !important;
+}
+
+.now-playing-overlay.radio-mode .np-live-pill {
+  display: inline-flex !important;
+}
+
+/* Android High-FPS Performance Optimization (disable heavy blur layers) */
+body.android-app,
+body.android-app * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.android-app button,
+body.android-app .nav-item,
+body.android-app .track-row,
+body.android-app .card-item {
+  touch-action: manipulation;
+}
+
+body.android-app .titlebar,
+body.android-app .sidebar,
+body.android-app .player-bar,
+body.android-app .modal-overlay,
+body.android-app .modal-dialog,
+body.android-app .queue-drawer,
+body.android-app .toast,
+body.android-app .radio-quality-menu,
+body.android-app .hero-banner,
+body.android-app .radio-hero {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.android-app .main-content {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+body.android-app .track-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 60px;
+  transition: background-color 0.12s ease !important;
+}
+
+body.android-app .card-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 190px;
+  transition: transform 0.12s ease !important;
+}
+
+body.android-app .track-row:active,
+body.android-app .card-item:active {
+  transform: scale(0.985);
+}
+
+body.android-app .nav-item:active,
+body.android-app .ctrl-btn:active,
+body.android-app .track-act-btn:active {
+  transform: scale(0.92);
+}
+
+/* Mobile Floating Mini-Player with Integrated Seekbar for VK Tracks (Hidden on Radio!) */
+@media (max-width: 768px) {
+  .main-content {
+    padding: 12px 12px 168px 12px !important;
+  }
+
+  .player-bar {
+    flex-wrap: wrap !important;
+    height: auto !important;
+    min-height: 60px;
+    padding: 8px 12px !important;
+    gap: 6px 10px !important;
+    border-radius: 18px !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+  }
+
+  .player-bar .player-track {
+    order: 1;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+  }
+
+  .player-bar .player-center {
+    order: 2;
+    display: contents !important;
+  }
+
+  .player-bar .controls-row {
+    order: 2;
+    flex: 0 0 auto;
+    gap: 2px !important;
+  }
+
+  .player-bar .playback-row {
+    order: 4;
+    display: flex !important;
+    width: 100% !important;
+    flex: 0 0 100% !important;
+    align-items: center;
+    gap: 8px !important;
+    padding: 2px 0 0 0 !important;
+    margin: 0 !important;
+  }
+
+  .player-bar.radio-mode .playback-row,
+  .player-bar.radio-mode .radio-live-bar {
+    display: none !important;
+  }
+
+  .player-bar .playback-row .time-label {
+    font-size: 10px !important;
+    min-width: 30px !important;
+  }
+
+  .player-bar .playback-row .seekbar-container {
+    height: 22px !important;
+    touch-action: none !important;
+  }
+
+  .player-bar .playback-row .seekbar-bg {
+    height: 4px !important;
+  }
+
+  .player-bar .playback-row .seekbar-thumb {
+    width: 12px !important;
+    height: 12px !important;
+    opacity: 1 !important;
+  }
+
+  .player-bar .player-right {
+    display: none !important;
+  }
+
+  .player-bar.radio-mode .player-right {
+    display: flex !important;
+    order: 3;
+  }
+
+  /* Crisp Mobile Fullscreen Now Playing Layout */
+  .np-content {
+    flex-direction: column !important;
+    text-align: center !important;
+    gap: 20px !important;
+    padding: 56px 20px 28px !important;
+    max-width: 100% !important;
+  }
+
+  .np-cover-wrap {
+    width: min(72vw, 270px) !important;
+    height: min(72vw, 270px) !important;
+    border-radius: 20px !important;
+  }
+
+  .np-info {
+    width: 100% !important;
+    align-items: center !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+
+  .np-title {
+    font-size: 22px !important;
+    line-height: 1.25 !important;
+  }
+
+  .np-artist {
+    font-size: 14px !important;
+  }
+
+  .np-playback-row {
+    max-width: 100% !important;
+    margin: 16px 0 8px !important;
+  }
+
+  .np-controls {
+    gap: 14px !important;
+    margin-top: 8px !important;
+  }
+
+  .np-play-btn {
+    width: 60px !important;
+    height: 60px !important;
+    font-size: 22px !important;
+  }
+
+  /* Compact Action Icons on Mobile Track Rows so 3 buttons fit smoothly */
+  .track-row {
+    grid-template-columns: 18px 42px minmax(0, 1fr) auto !important;
+    gap: 8px !important;
+    padding: 7px 6px !important;
+  }
+
+  .track-cover {
+    width: 42px !important;
+    height: 42px !important;
+  }
+
+  .track-actions .track-act-btn {
+    width: 30px !important;
+    height: 30px !important;
+    font-size: 13px !important;
+  }
+}
