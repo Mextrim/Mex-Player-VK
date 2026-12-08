@@ -15,8 +15,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -24,6 +27,9 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
@@ -129,12 +135,61 @@ public class MainActivity extends Activity {
         try {
             Dialog dlg = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
             dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.parseColor("#0c0d14"));
+
+            LinearLayout bar = new LinearLayout(this);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setBackgroundColor(Color.parseColor("#131624"));
+            bar.setPadding(24, 18, 16, 18);
+
+            TextView title = new TextView(this);
+            title.setText("Вход через VK ID");
+            title.setTextColor(Color.WHITE);
+            title.setTextSize(16f);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            bar.addView(title, tlp);
+
+            Button btnBrowser = new Button(this);
+            btnBrowser.setText("В браузере");
+            btnBrowser.setTextColor(Color.parseColor("#7dd3fc"));
+            btnBrowser.setBackgroundColor(Color.TRANSPARENT);
+            btnBrowser.setAllCaps(false);
+            btnBrowser.setOnClickListener(new DialogBrowserClick(this, dlg));
+            bar.addView(btnBrowser);
+
+            Button btnClose = new Button(this);
+            btnClose.setText("✕");
+            btnClose.setTextColor(Color.WHITE);
+            btnClose.setBackgroundColor(Color.TRANSPARENT);
+            btnClose.setOnClickListener(new DialogCloseClick(dlg));
+            bar.addView(btnClose);
+
             WebView authWv = new WebView(this);
+            authWv.setBackgroundColor(Color.WHITE);
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            cm.setAcceptThirdPartyCookies(authWv, true);
+
             WebSettings aws = authWv.getSettings();
             aws.setJavaScriptEnabled(true);
             aws.setDomStorageEnabled(true);
+            aws.setDatabaseEnabled(true);
+            aws.setJavaScriptCanOpenWindowsAutomatically(true);
+            aws.setSupportMultipleWindows(false);
+            aws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            aws.setUserAgentString("Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36");
+
+            authWv.setWebChromeClient(new WebChromeClient());
             authWv.setWebViewClient(new VkAuthWebViewClient(this, dlg));
-            dlg.setContentView(authWv, new ViewGroup.LayoutParams(
+
+            root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            root.addView(authWv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            dlg.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ));
@@ -143,6 +198,19 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             openExternal(VK_AUTH_URL);
         }
+    }
+
+    private static class DialogCloseClick implements View.OnClickListener {
+        private final Dialog dlg;
+        DialogCloseClick(Dialog dlg) { this.dlg = dlg; }
+        @Override public void onClick(View v) { dlg.dismiss(); }
+    }
+
+    private static class DialogBrowserClick implements View.OnClickListener {
+        private final MainActivity act;
+        private final Dialog dlg;
+        DialogBrowserClick(MainActivity act, Dialog dlg) { this.act = act; this.dlg = dlg; }
+        @Override public void onClick(View v) { dlg.dismiss(); act.openExternal(VK_AUTH_URL); }
     }
 
     void onVkTokenCaptured(String fullUrl) {
@@ -235,24 +303,47 @@ public class MainActivity extends Activity {
     private static class VkAuthWebViewClient extends WebViewClient {
         private final MainActivity activity;
         private final Dialog dialog;
+        private boolean captured = false;
+
         VkAuthWebViewClient(MainActivity act, Dialog dlg) {
             this.activity = act;
             this.dialog = dlg;
         }
-        @Override
-        public void onPageFinished(WebView view, String url) {
-            if (url != null && url.contains("access_token=")) {
+
+        private boolean checkTokenUrl(String url) {
+            if (captured || url == null) return false;
+            if (url.contains("access_token=")) {
+                captured = true;
+                try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
                 dialog.dismiss();
                 activity.onVkTokenCaptured(url);
+                return true;
             }
+            return false;
         }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            checkTokenUrl(url);
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            checkTokenUrl(url);
+        }
+
+        @Override
+        public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+            checkTokenUrl(url);
+        }
+
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
             String u = uri != null ? uri.toString() : "";
-            if (u.contains("access_token=")) {
-                dialog.dismiss();
-                activity.onVkTokenCaptured(u);
+            if (checkTokenUrl(u)) return true;
+            if (!u.startsWith("http://") && !u.startsWith("https://")) {
+                // Prevent ERR_UNKNOWN_URL_SCHEME when VK attempts vk:// or intent:// deep links
                 return true;
             }
             return false;

@@ -37,7 +37,10 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37456;
-    private static final String VK_UA = "KateMobileAndroid/56 lite-460 (Android 4.4.2; SDK 19; x86; unknown Android SDK built for x86; en)";
+    private static final String[] VK_UAS = new String[] {
+        "Marusia/1.76.1 (Android 14; ru)",
+        "KateMobileAndroid/108-542 (Android 13; SDK 33; arm64-v8a; ru)"
+    };
 
     private final Context context;
     private final AssetManager assets;
@@ -189,10 +192,6 @@ public class LocalServer {
 
             if (path.equals("/api/health")) {
                 sendJson(out, "{\"ok\":true,\"version\":2,\"features\":[\"vk_search\",\"vk_charts\",\"vk_add\",\"local_music\"]}");
-                return;
-            }
-            if (path.equals("/api/discord")) {
-                sendJson(out, "{\"connected\":false,\"enabled\":false,\"client_id\":\"\"}");
                 return;
             }
             if (path.equals("/api/current")) {
@@ -527,13 +526,17 @@ public class LocalServer {
                 int p = raw.indexOf("user_id=") + 8;
                 String rest = raw.substring(p);
                 int amp = rest.indexOf('&');
-                uid = amp >= 0 ? rest.substring(0, amp) : rest;
+                int hash = rest.indexOf('#');
+                int end = (amp >= 0 && hash >= 0) ? Math.min(amp, hash) : Math.max(amp, hash);
+                uid = end >= 0 ? rest.substring(0, end) : rest;
             }
             if (raw.contains("access_token=")) {
                 int p = raw.indexOf("access_token=") + 13;
                 String rest = raw.substring(p);
                 int amp = rest.indexOf('&');
-                raw = amp >= 0 ? rest.substring(0, amp) : rest;
+                int hash = rest.indexOf('#');
+                int end = (amp >= 0 && hash >= 0) ? Math.min(amp, hash) : Math.max(amp, hash);
+                raw = end >= 0 ? rest.substring(0, end) : rest;
             }
             if (raw.isEmpty()) return;
             JSONObject sess = loadSession();
@@ -677,31 +680,43 @@ public class LocalServer {
 
     private String vkApiCall(String method, String queryParams) {
         String[] hosts = { "https://api.vk.com/method/", "https://api.vk.ru/method/" };
+        String fallbackBody = null;
         for (String host : hosts) {
-            HttpsURLConnection conn = null;
-            try {
-                URL url = new URL(host + method + "?" + queryParams);
-                conn = (HttpsURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", VK_UA);
-                int code = conn.getResponseCode();
-                if (code >= 200 && code < 300) {
-                    try (InputStream is = conn.getInputStream()) {
-                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                        byte[] buf = new byte[4096];
-                        int n;
-                        while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
-                        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+            boolean hostReachable = false;
+            for (String ua : VK_UAS) {
+                HttpsURLConnection conn = null;
+                try {
+                    URL url = new URL(host + method + "?" + queryParams);
+                    conn = (HttpsURLConnection) url.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(8000);
+                    conn.setRequestProperty("User-Agent", ua);
+                    int code = conn.getResponseCode();
+                    if (code >= 200 && code < 300) {
+                        hostReachable = true;
+                        try (InputStream is = conn.getInputStream()) {
+                            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                            byte[] buf = new byte[4096];
+                            int n;
+                            while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
+                            String body = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+                            if (body.contains("\"response\"")) {
+                                return body;
+                            }
+                            if (fallbackBody == null) fallbackBody = body;
+                        }
                     }
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
-            } catch (Exception ignored) {
-            } finally {
-                if (conn != null) conn.disconnect();
+            }
+            if (hostReachable && fallbackBody != null) {
+                return fallbackBody;
             }
         }
-        return null;
+        return fallbackBody;
     }
 
     private String enc(String s) {

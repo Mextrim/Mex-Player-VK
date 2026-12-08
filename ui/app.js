@@ -1788,6 +1788,7 @@ function updatePlayingCardsState() {
 }
 
 function updateDiscordPreview() {
+  if (window.MexAndroid || document.body.classList.contains('android-app')) return;
   const dTitle = document.getElementById('discordPreviewTitle');
   const dArtist = document.getElementById('discordPreviewArtist');
   const dAlbum = document.getElementById('discordPreviewAlbum');
@@ -3666,22 +3667,24 @@ function initApp() {
       loadVkCharts('top100');
       loadSavedSession();
 
-      const syncDiscordStatus = () => {
-        fetch('http://127.0.0.1:37456/api/discord')
-          .then(r => r.json())
-          .then(d => {
-            if (typeof window.onDiscordStatus === 'function') {
-              window.onDiscordStatus(d.connected);
-            }
-            const toggle = document.getElementById('discordRpcToggle');
-            if (toggle && d.enabled !== undefined) toggle.checked = d.enabled;
-            const cidInput = document.getElementById('discordClientIdInput');
-            if (cidInput && d.client_id) cidInput.value = d.client_id;
-          })
-          .catch(() => {});
-      };
-      syncDiscordStatus();
-      setInterval(syncDiscordStatus, 5000);
+      if (!window.MexAndroid && !document.body.classList.contains('android-app')) {
+        const syncDiscordStatus = () => {
+          fetch('http://127.0.0.1:37456/api/discord')
+            .then(r => r.json())
+            .then(d => {
+              if (typeof window.onDiscordStatus === 'function') {
+                window.onDiscordStatus(d.connected);
+              }
+              const toggle = document.getElementById('discordRpcToggle');
+              if (toggle && d.enabled !== undefined) toggle.checked = d.enabled;
+              const cidInput = document.getElementById('discordClientIdInput');
+              if (cidInput && d.client_id) cidInput.value = d.client_id;
+            })
+            .catch(() => {});
+        };
+        syncDiscordStatus();
+        setInterval(syncDiscordStatus, 5000);
+      }
     }, 0);
   });
 
