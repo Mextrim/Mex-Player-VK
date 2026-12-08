@@ -4904,8 +4904,30 @@ async function installAppUpdate() {
   }
 }
 
-// --- Android Native Perks (Shake, Keep Screen On, Haptic, Share, Battery, Swipe Gestures) ---
-let androidPerks = { shakeToSkip: false, keepScreenOn: false, haptic: true };
+// --- Android Native Perks (Shake, Keep Screen On, Haptic, Material You, Share, Battery, Swipe Gestures) ---
+let androidPerks = { shakeToSkip: false, keepScreenOn: false, haptic: true, materialYou: false };
+
+function applyMaterialYouAccent(enabled) {
+  const root = document.documentElement;
+  if (!enabled) {
+    root.style.removeProperty('--accent');
+    root.style.removeProperty('--accent-gradient');
+    root.style.removeProperty('--accent-glow');
+    root.style.removeProperty('--border-active');
+    return;
+  }
+  if (window.MexAndroid && window.MexAndroid.getDynamicAccentColor) {
+    try {
+      const hex = String(window.MexAndroid.getDynamicAccentColor() || '').trim();
+      if (hex && hex.startsWith('#') && hex.length === 7) {
+        root.style.setProperty('--accent', hex);
+        root.style.setProperty('--accent-gradient', `linear-gradient(135deg, ${hex} 0%, color-mix(in srgb, ${hex} 72%, #7c3aed) 100%)`);
+        root.style.setProperty('--accent-glow', `color-mix(in srgb, ${hex} 42%, transparent)`);
+        root.style.setProperty('--border-active', `color-mix(in srgb, ${hex} 50%, transparent)`);
+      }
+    } catch (_) {}
+  }
+}
 
 function hapticTick() {
   try {
@@ -4925,15 +4947,18 @@ function initAndroidPerks() {
   const elShake = document.getElementById('setAndroidShake');
   const elKeep = document.getElementById('setAndroidKeepScreen');
   const elHap = document.getElementById('setAndroidHaptic');
+  const elMy = document.getElementById('setAndroidMaterialYou');
   if (elShake) elShake.checked = !!androidPerks.shakeToSkip;
   if (elKeep) elKeep.checked = !!androidPerks.keepScreenOn;
   if (elHap) elHap.checked = androidPerks.haptic !== false;
+  if (elMy) elMy.checked = !!androidPerks.materialYou;
 
   if (window.MexAndroid) {
     try {
       if (window.MexAndroid.setShakeToSkip) window.MexAndroid.setShakeToSkip(!!androidPerks.shakeToSkip);
       if (window.MexAndroid.setKeepScreenOn) window.MexAndroid.setKeepScreenOn(!!androidPerks.keepScreenOn);
       if (window.MexAndroid.setHapticEnabled) window.MexAndroid.setHapticEnabled(androidPerks.haptic !== false);
+      if (androidPerks.materialYou) applyMaterialYouAccent(true);
     } catch (_) {}
   }
 }
@@ -4941,6 +4966,12 @@ function initAndroidPerks() {
 function updateAndroidPerk(key, val) {
   androidPerks[key] = !!val;
   safeStorage.set('vkplayer_android_perks', JSON.stringify(androidPerks));
+  if (key === 'materialYou') {
+    applyMaterialYouAccent(!!val);
+    hapticTick();
+    showToast(val ? 'Material You: цвет обоев применён!' : 'Восстановлен цвет выбранной темы', 'fa-solid fa-palette');
+    return;
+  }
   if (window.MexAndroid) {
     try {
       if (key === 'shakeToSkip' && window.MexAndroid.setShakeToSkip) {

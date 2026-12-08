@@ -15,6 +15,7 @@ import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -265,12 +266,25 @@ public class AudioService extends Service {
             .setSubText("Mex Player")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(pi)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(curPlaying)
             .setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_media_previous, "Назад", actionPendingIntent(ACTION_PREV, 1))
             .addAction(curPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, curPlaying ? "Пауза" : "Играть", actionPendingIntent(ACTION_TOGGLE, 2))
             .addAction(android.R.drawable.ic_media_next, "Вперёд", actionPendingIntent(ACTION_NEXT, 3));
+
+        // Android 16 / 17 Live Updates promoted ongoing playback metadata
+        if (curPlaying && Build.VERSION.SDK_INT >= 35) {
+            Bundle liveExtras = new Bundle();
+            liveExtras.putBoolean("android.requestPromotedOngoing", true);
+            b.addExtras(liveExtras);
+            try {
+                java.lang.reflect.Method m = b.getClass().getMethod("setShortCriticalText", String.class);
+                String chipText = curTitle.length() > 14 ? curTitle.substring(0, 14) : curTitle;
+                m.invoke(b, chipText);
+            } catch (Exception ignored) {}
+        }
 
         if (curArtBitmap != null) {
             b.setLargeIcon(curArtBitmap);

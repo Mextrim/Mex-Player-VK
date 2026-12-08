@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -29,7 +30,11 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -93,6 +98,8 @@ public class MainActivity extends Activity {
 
         webView.addJavascriptInterface(new AndroidBridge(this), "MexAndroid");
         setContentView(webView);
+        setupEdgeToEdgeAndCutout();
+        setupPredictiveBack();
         webView.loadUrl("http://127.0.0.1:" + LocalServer.PORT + "/");
 
         mediaReceiver = new MediaCmdReceiver(this);
@@ -278,8 +285,39 @@ public class MainActivity extends Activity {
         }
     }
 
-    @Override
-    public void onBackPressed() {
+    private void setupEdgeToEdgeAndCutout() {
+        Window w = getWindow();
+        if (w != null) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowManager.LayoutParams lp = w.getAttributes();
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                w.setAttributes(lp);
+            } else if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = w.getAttributes();
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                w.setAttributes(lp);
+            }
+            if (Build.VERSION.SDK_INT >= 35) {
+                w.setDecorFitsSystemWindows(false);
+            }
+        }
+        if (webView != null && Build.VERSION.SDK_INT >= 30) {
+            webView.setOnApplyWindowInsetsListener(new EdgeInsetsListener());
+        }
+    }
+
+    private void setupPredictiveBack() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    new PredictiveBackCallback(this)
+                );
+            } catch (Exception ignored) {}
+        }
+    }
+
+    void handleBackNavigation() {
         if (webView != null) {
             webView.evaluateJavascript(
                 "(function(){var dl=document.getElementById('downloadStatusPill');if(dl&&dl.classList.contains('visible')){if(typeof hideDownloadPill==='function')hideDownloadPill();return 'handled';}var np=document.getElementById('nowPlayingOverlay');if(np&&np.classList.contains('open')){toggleNowPlayingView(false);return 'handled';}var q=document.getElementById('queueDrawer');if(q&&q.classList.contains('open')){toggleQueueDrawer(false);return 'handled';}var m=document.querySelector('.modal-overlay.active, .modal-overlay.open');if(m){m.classList.remove('active');m.classList.remove('open');return 'handled';}if(typeof lastActiveTab!=='undefined'&&lastActiveTab!=='home'){switchTab('home');return 'handled';}return 'exit';})()",
@@ -292,6 +330,11 @@ public class MainActivity extends Activity {
         } else {
             moveTaskToBack(true);
         }
+    }
+
+    @Override
+    public void onBackPressed() {
+        handleBackNavigation();
     }
 
     void installApkUpdate(String url) {
@@ -528,6 +571,22 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openBatterySettings() {
             activity.runOnUiThread(new BatterySettingsRunnable(activity));
+        }
+
+        @JavascriptInterface
+        public String getDynamicAccentColor() {
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    int c = activity.getColor(android.R.color.system_accent1_400);
+                    return String.format("#%06X", (0xFFFFFF & c));
+                } catch (Exception ignored) {}
+            }
+            return "";
+        }
+
+        @JavascriptInterface
+        public int getAndroidApiLevel() {
+            return Build.VERSION.SDK_INT;
         }
 
         @JavascriptInterface
@@ -847,22 +906,52 @@ public class MainActivity extends Activity {
                     w.setStatusBarColor(color);
                     w.setNavigationBarColor(color);
                     View decor = w.getDecorView();
-                    if (decor != null && Build.VERSION.SDK_INT >= 23) {
-                        int flags = decor.getSystemUiVisibility();
-                        if (isLight) {
-                            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                            if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                        } else {
-                            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                            if (Build.VERSION.SDK_INT >= 26) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    if (decor != null) {
+                        decor.setBackgroundColor(color);
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            WindowInsetsController ctrl = w.getInsetsController();
+                            if (ctrl != null) {
+                                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                                ctrl.setSystemBarsAppearance(isLight ? mask : 0, mask);
+                            }
+                        } else if (Build.VERSION.SDK_INT >= 23) {
+                            int flags = decor.getSystemUiVisibility();
+                            if (isLight) {
+                                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                                if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            } else {
+                                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                                if (Build.VERSION.SDK_INT >= 26) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            }
+                            decor.setSystemUiVisibility(flags);
                         }
-                        decor.setSystemUiVisibility(flags);
                     }
                 }
                 if (act.webView != null) {
                     act.webView.setBackgroundColor(color);
                 }
             } catch (Exception ignored) {}
+        }
+    }
+
+    private static class EdgeInsetsListener implements View.OnApplyWindowInsetsListener {
+        @Override
+        public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+            if (Build.VERSION.SDK_INT >= 30 && insets != null) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            }
+            return insets;
+        }
+    }
+
+    private static class PredictiveBackCallback implements OnBackInvokedCallback {
+        private final MainActivity act;
+        PredictiveBackCallback(MainActivity act) { this.act = act; }
+        @Override
+        public void onBackInvoked() {
+            act.handleBackNavigation();
         }
     }
 
