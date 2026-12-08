@@ -830,6 +830,30 @@
           <button class="btn-primary" onclick="openModal('authModal')"><i class="fa-solid fa-key"></i> Подключить токен VK</button>
         </div>
 
+        <!-- Auto-Update via GitHub Releases Card -->
+        <div class="settings-card" id="updateSettingsCard" style="margin-bottom:20px">
+          <div class="settings-card-header">
+            <div class="settings-icon-badge" style="background:linear-gradient(135deg,#00d4ff,#2787f5)">
+              <i class="fa-solid fa-cloud-arrow-down"></i>
+            </div>
+            <div style="flex:1">
+              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.3.0</span></h3>
+              <p class="settings-card-desc" id="updateStatusText">Автоматическая проверка новых релизов на GitHub включена.</p>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px">
+            <button class="btn-ghost" id="btnCheckUpdates" onclick="checkForAppUpdates(true)">
+              <i class="fa-solid fa-arrows-rotate"></i> Проверить обновления
+            </button>
+            <button class="btn-primary" id="btnInstallUpdate" style="display:none" onclick="installAppUpdate()">
+              <i class="fa-solid fa-download"></i> Установить обновление
+            </button>
+            <button class="btn-ghost" onclick="ipcSend('open_url', { url: 'https://github.com/Mextrim/Mex-Player-VK/releases' })">
+              <i class="fa-brands fa-github"></i> Релизы GitHub
+            </button>
+          </div>
+        </div>
+
         <!-- Discord Rich Presence Card -->
         <div class="discord-settings-card" style="margin-bottom:20px">
           <div class="discord-card-header">
@@ -1222,6 +1246,17 @@
 
   <!-- Hidden HTML5 Audio Element -->
   <audio id="audioElement" preload="metadata"></audio>
+
+  <!-- Auto-Update Floating Banner -->
+  <div id="updateBanner" class="update-banner" style="display:none">
+    <div class="update-banner-icon"><i class="fa-solid fa-cloud-arrow-down"></i></div>
+    <div class="update-banner-text">
+      <div class="update-banner-title" id="updateBannerTitle">Доступно обновление Mex Player</div>
+      <div class="update-banner-sub" id="updateBannerSub">Новая версия готова к установке с GitHub</div>
+    </div>
+    <button class="btn-primary update-banner-btn" id="btnBannerInstall" onclick="installAppUpdate()">Обновить</button>
+    <button class="update-banner-close" onclick="dismissUpdateBanner()" title="Позже"><i class="fa-solid fa-xmark"></i></button>
+  </div>
 
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>

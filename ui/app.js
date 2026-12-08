@@ -3685,6 +3685,9 @@ function initApp() {
         syncDiscordStatus();
         setInterval(syncDiscordStatus, 5000);
       }
+
+      // Automatic background check for GitHub Releases updates (PC & Android)
+      setTimeout(() => checkForAppUpdates(false), 3000);
     }, 0);
   });
 
@@ -3723,6 +3726,127 @@ function initApp() {
         btnSave.style.background = "linear-gradient(135deg, #2ed573, #10ac84)";
       }
     });
+  }
+}
+
+// ==========================================
+// GITHUB AUTO-UPDATER (WINDOWS & ANDROID)
+// ==========================================
+let latestUpdateInfo = null;
+let isInstallingUpdate = false;
+
+function dismissUpdateBanner() {
+  const b = document.getElementById('updateBanner');
+  if (b) b.style.display = 'none';
+}
+
+async function checkForAppUpdates(manual = false) {
+  const statusEl = document.getElementById('updateStatusText');
+  const btnCheck = document.getElementById('btnCheckUpdates');
+  const btnInstall = document.getElementById('btnInstallUpdate');
+  const verBadge = document.getElementById('appVersionBadge');
+
+  if (manual && statusEl) {
+    statusEl.textContent = 'Проверяем новые релизы на GitHub...';
+  }
+  if (manual && btnCheck) {
+    btnCheck.disabled = true;
+  }
+
+  try {
+    const res = await fetch('http://127.0.0.1:37456/api/check_update', { cache: 'no-store' });
+    const data = await res.json();
+    if (verBadge && data.current_version) {
+      verBadge.textContent = `v${data.current_version}`;
+    }
+    if (!data || !data.ok) {
+      if (manual) {
+        if (statusEl) statusEl.textContent = 'Не удалось проверить обновления (проверьте интернет).';
+        showToast('Не удалось проверить обновления на GitHub', 'fa-solid fa-triangle-exclamation');
+      }
+      return;
+    }
+
+    latestUpdateInfo = data;
+    if (data.has_update && data.download_url) {
+      if (statusEl) {
+        statusEl.textContent = `Доступна новая версия v${data.latest_version} (текущая v${data.current_version}).`;
+      }
+      if (btnInstall) {
+        btnInstall.style.display = 'inline-flex';
+        btnInstall.innerHTML = `<i class="fa-solid fa-download"></i> Обновить до v${data.latest_version}`;
+      }
+      const banner = document.getElementById('updateBanner');
+      const bTitle = document.getElementById('updateBannerTitle');
+      const bSub = document.getElementById('updateBannerSub');
+      if (bTitle) bTitle.textContent = `Доступно обновление v${data.latest_version}`;
+      if (bSub) bSub.textContent = window.MexAndroid
+        ? 'Нажмите «Обновить» для загрузки и установки нового APK'
+        : 'Нажмите «Обновить» — плеер скачает новую версию и перезапустится';
+      if (banner) banner.style.display = 'flex';
+      if (manual) {
+        showToast(`Найдено обновление v${data.latest_version}!`, 'fa-solid fa-cloud-arrow-down');
+      }
+    } else {
+      if (btnInstall) btnInstall.style.display = 'none';
+      if (statusEl) {
+        statusEl.textContent = `Установлена последняя версия (v${data.current_version}).`;
+      }
+      if (manual) {
+        showToast(`У вас уже последняя версия v${data.current_version}`, 'fa-solid fa-circle-check');
+      }
+    }
+  } catch (_) {
+    if (manual) {
+      if (statusEl) statusEl.textContent = 'Ошибка соединения при проверке обновлений.';
+      showToast('Ошибка проверки обновлений', 'fa-solid fa-triangle-exclamation');
+    }
+  } finally {
+    if (btnCheck) btnCheck.disabled = false;
+  }
+}
+
+async function installAppUpdate() {
+  if (isInstallingUpdate) return;
+  if (!latestUpdateInfo || !latestUpdateInfo.download_url) {
+    await checkForAppUpdates(true);
+    if (!latestUpdateInfo || !latestUpdateInfo.download_url) return;
+  }
+
+  const dlUrl = latestUpdateInfo.download_url;
+  const ver = latestUpdateInfo.latest_version || '';
+
+  if (window.MexAndroid && window.MexAndroid.installApkUpdate) {
+    showToast(`Загружаем обновление v${ver}...`, 'fa-solid fa-cloud-arrow-down');
+    dismissUpdateBanner();
+    window.MexAndroid.installApkUpdate(dlUrl);
+    return;
+  }
+
+  isInstallingUpdate = true;
+  const btnInstall = document.getElementById('btnInstallUpdate');
+  const btnBanner = document.getElementById('btnBannerInstall');
+  if (btnInstall) { btnInstall.disabled = true; btnInstall.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Загрузка...'; }
+  if (btnBanner) { btnBanner.disabled = true; btnBanner.textContent = 'Загрузка...'; }
+  showToast(`Скачиваем Mex Player v${ver} с GitHub...`, 'fa-solid fa-cloud-arrow-down');
+
+  try {
+    const res = await fetch('http://127.0.0.1:37456/api/install_update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ download_url: dlUrl })
+    });
+    const data = await res.json();
+    if (data && data.ok) {
+      showToast('Обновление загружено! Перезапуск Mex Player...', 'fa-solid fa-circle-check');
+    } else {
+      throw new Error((data && data.error) || 'update_failed');
+    }
+  } catch (_) {
+    isInstallingUpdate = false;
+    if (btnInstall) { btnInstall.disabled = false; btnInstall.innerHTML = `<i class="fa-solid fa-download"></i> Обновить до v${ver}`; }
+    if (btnBanner) { btnBanner.disabled = false; btnBanner.textContent = 'Обновить'; }
+    showToast('Не удалось автообновить — откройте релиз на GitHub', 'fa-solid fa-triangle-exclamation');
   }
 }
 

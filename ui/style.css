@@ -3894,3 +3894,69 @@ body.android-app .vol-container {
     max-width: none !important;
   }
 }
+
+/* Auto-Update Floating Banner */
+.update-banner {
+  position: fixed;
+  right: 18px;
+  bottom: 92px;
+  z-index: 990;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 420px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(17, 20, 34, 0.96);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(39, 135, 245, 0.45);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 0 24px rgba(39, 135, 245, 0.22);
+}
+.update-banner-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #00d4ff, #2787f5);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+.update-banner-text {
+  flex: 1;
+  min-width: 0;
+}
+.update-banner-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+}
+.update-banner-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.update-banner-btn {
+  padding: 7px 12px !important;
+  font-size: 12px !important;
+  flex-shrink: 0;
+}
+.update-banner-close {
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px 6px;
+  font-size: 14px;
+}
+.update-banner-close:hover { color: #fff; }
+@media (max-width: 768px) {
+  .update-banner {
+    left: 10px;
+    right: 10px;
+    bottom: 134px;
+    max-width: none;
+  }
+}

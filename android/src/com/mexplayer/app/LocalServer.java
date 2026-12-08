@@ -37,6 +37,8 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37456;
+    public static final String APP_VERSION = "1.3.0";
+    private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
         "KateMobileAndroid/108-542 (Android 13; SDK 33; arm64-v8a; ru)"
@@ -236,6 +238,10 @@ public class LocalServer {
             }
             if (path.equals("/api/vk_add")) {
                 sendJson(out, handleVkAdd(body));
+                return;
+            }
+            if (path.equals("/api/check_update")) {
+                sendJson(out, checkGithubUpdate());
                 return;
             }
             if (path.equals("/api/local_music")) {
@@ -676,6 +682,78 @@ public class LocalServer {
             }
         } catch (Exception ignored) {}
         return out;
+    }
+
+    private boolean isNewerVersion(String current, String latest) {
+        String[] a = current.replaceFirst("^[vV]", "").split("\\.");
+        String[] b = latest.replaceFirst("^[vV]", "").split("\\.");
+        int len = Math.max(a.length, b.length);
+        for (int i = 0; i < len; i++) {
+            int av = 0, bv = 0;
+            try { if (i < a.length) av = Integer.parseInt(a[i].replaceAll("[^0-9].*$", "")); } catch (Exception ignored) {}
+            try { if (i < b.length) bv = Integer.parseInt(b[i].replaceAll("[^0-9].*$", "")); } catch (Exception ignored) {}
+            if (bv > av) return true;
+            if (bv < av) return false;
+        }
+        return false;
+    }
+
+    private String checkGithubUpdate() {
+        HttpsURLConnection conn = null;
+        try {
+            URL url = new URL(GITHUB_LATEST_RELEASE_API);
+            conn = (HttpsURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("User-Agent", "MexPlayer-Android/" + APP_VERSION);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return "{\"ok\":false,\"current_version\":\"" + APP_VERSION + "\",\"error\":\"http_" + code + "\"}";
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (InputStream is = conn.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
+            }
+            JSONObject rel = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+            String tag = rel.optString("tag_name", "").trim();
+            if (tag.isEmpty()) {
+                return "{\"ok\":true,\"platform\":\"android\",\"current_version\":\"" + APP_VERSION + "\",\"latest_version\":\"" + APP_VERSION + "\",\"has_update\":false}";
+            }
+            String latest = tag.replaceFirst("^[vV]", "");
+            String releaseUrl = rel.optString("html_url", "https://github.com/Mextrim/Mex-Player-VK/releases");
+            String notes = rel.optString("body", "");
+            String downloadUrl = "";
+            JSONArray assets = rel.optJSONArray("assets");
+            if (assets != null) {
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject as = assets.optJSONObject(i);
+                    if (as == null) continue;
+                    String name = as.optString("name", "").toLowerCase();
+                    if (name.endsWith(".apk")) {
+                        downloadUrl = as.optString("browser_download_url", "");
+                        break;
+                    }
+                }
+            }
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
+            out.put("platform", "android");
+            out.put("current_version", APP_VERSION);
+            out.put("latest_version", latest);
+            out.put("has_update", isNewerVersion(APP_VERSION, latest) && !downloadUrl.isEmpty());
+            out.put("download_url", downloadUrl);
+            out.put("release_url", releaseUrl);
+            out.put("notes", notes);
+            return out.toString();
+        } catch (Exception e) {
+            return "{\"ok\":false,\"current_version\":\"" + APP_VERSION + "\",\"error\":\"network\"}";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private String vkApiCall(String method, String queryParams) {

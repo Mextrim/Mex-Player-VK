@@ -289,6 +289,189 @@ fn read_http_request(stream: &mut std::net::TcpStream) -> Option<String> {
     }
 }
 
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const GITHUB_LATEST_RELEASE_API: &str = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
+
+fn parse_semver_parts(v: &str) -> Vec<u32> {
+    v.trim()
+        .trim_start_matches(['v', 'V'])
+        .split('.')
+        .map(|p| {
+            p.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u32>()
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+fn is_newer_version(current: &str, latest: &str) -> bool {
+    let a = parse_semver_parts(current);
+    let b = parse_semver_parts(latest);
+    let len = a.len().max(b.len());
+    for i in 0..len {
+        let av = *a.get(i).unwrap_or(&0);
+        let bv = *b.get(i).unwrap_or(&0);
+        if bv > av {
+            return true;
+        }
+        if bv < av {
+            return false;
+        }
+    }
+    false
+}
+
+fn check_github_update() -> serde_json::Value {
+    let output = hidden_command("curl.exe")
+        .args([
+            "-sSL",
+            "--ssl-no-revoke",
+            "--connect-timeout",
+            "6",
+            "-m",
+            "12",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            &format!("User-Agent: MexPlayer/{}", APP_VERSION),
+            GITHUB_LATEST_RELEASE_API,
+        ])
+        .output();
+
+    let Ok(out) = output else {
+        return serde_json::json!({
+            "ok": false,
+            "current_version": APP_VERSION,
+            "error": "network"
+        });
+    };
+    if !out.status.success() {
+        return serde_json::json!({
+            "ok": false,
+            "current_version": APP_VERSION,
+            "error": "network"
+        });
+    }
+
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return serde_json::json!({
+            "ok": false,
+            "current_version": APP_VERSION,
+            "error": "parse"
+        });
+    };
+
+    let tag = val.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if tag.is_empty() {
+        return serde_json::json!({
+            "ok": true,
+            "current_version": APP_VERSION,
+            "latest_version": APP_VERSION,
+            "has_update": false
+        });
+    }
+
+    let latest = tag.trim_start_matches(['v', 'V']);
+    let release_url = val
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/Mextrim/Mex-Player-VK/releases")
+        .to_string();
+    let notes = val
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let mut download_url = String::new();
+    if let Some(assets) = val.get("assets").and_then(|a| a.as_array()) {
+        for asset in assets {
+            let name = asset.get("name").and_then(|n| n.as_str()).unwrap_or("").to_ascii_lowercase();
+            if name.ends_with(".exe") {
+                if let Some(u) = asset.get("browser_download_url").and_then(|u| u.as_str()) {
+                    download_url = u.to_string();
+                    break;
+                }
+            }
+        }
+    }
+
+    let has_update = is_newer_version(APP_VERSION, latest) && !download_url.is_empty();
+    serde_json::json!({
+        "ok": true,
+        "platform": "windows",
+        "current_version": APP_VERSION,
+        "latest_version": latest,
+        "has_update": has_update,
+        "download_url": download_url,
+        "release_url": release_url,
+        "notes": notes
+    })
+}
+
+fn install_windows_update(download_url: &str) -> Result<(), String> {
+    if !download_url.starts_with("https://github.com/Mextrim/Mex-Player-VK/")
+        && !download_url.starts_with("https://objects.githubusercontent.com/")
+    {
+        return Err("invalid_url".to_string());
+    }
+
+    let exe_path = std::env::current_exe().map_err(|_| "exe_path".to_string())?;
+    let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new("."));
+    let new_exe = exe_dir.join("VKPlayer.new.exe");
+
+    let status = hidden_command("curl.exe")
+        .args([
+            "-sSL",
+            "--ssl-no-revoke",
+            "--connect-timeout",
+            "10",
+            "-m",
+            "180",
+            "-o",
+        ])
+        .arg(&new_exe)
+        .arg(download_url)
+        .status()
+        .map_err(|_| "download_failed".to_string())?;
+
+    if !status.success() || !new_exe.exists() {
+        let _ = fs::remove_file(&new_exe);
+        return Err("download_failed".to_string());
+    }
+
+    let bytes = fs::read(&new_exe).map_err(|_| "read_failed".to_string())?;
+    if bytes.len() < 100_000 || &bytes[0..2] != b"MZ" {
+        let _ = fs::remove_file(&new_exe);
+        return Err("invalid_binary".to_string());
+    }
+
+    let pid = std::process::id();
+    let bat_path = std::env::temp_dir().join("mexplayer_update.cmd");
+    let exe_str = exe_path.to_string_lossy();
+    let new_str = new_exe.to_string_lossy();
+    let bat_content = format!(
+        "@echo off\r\nchcp 65001 >nul\r\ntimeout /t 1 /nobreak >nul\r\n:retry\r\ntaskkill /F /PID {} >nul 2>&1\r\nmove /Y \"{}\" \"{}\" >nul 2>&1\r\nif errorlevel 1 (\r\n  timeout /t 1 /nobreak >nul\r\n  goto retry\r\n)\r\nstart \"\" \"{}\"\r\ndel \"%~f0\" >nul 2>&1\r\n",
+        pid, new_str, exe_str, exe_str
+    );
+    fs::write(&bat_path, bat_content).map_err(|_| "script_write".to_string())?;
+
+    hidden_command("cmd.exe")
+        .args(["/C"])
+        .arg(&bat_path)
+        .spawn()
+        .map_err(|_| "spawn_failed".to_string())?;
+
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        std::process::exit(0);
+    });
+
+    Ok(())
+}
+
 fn send_http_response(stream: &mut std::net::TcpStream, content_type: &str, body: &[u8]) {
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store, no-cache, must-revalidate\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -992,6 +1175,21 @@ fn start_obs_server(deps: ObsServerDeps) {
                             br#"{"ok":false,"error":"bad_json"}"#.to_vec()
                         };
                         send_http_response(&mut stream, "application/json; charset=utf-8", &resp_bytes);
+                    } else if path.starts_with("/api/check_update") {
+                        let res = check_github_update();
+                        let bytes = serde_json::to_vec(&res).unwrap_or_else(|_| b"{}".to_vec());
+                        send_http_response(&mut stream, "application/json; charset=utf-8", &bytes);
+                    } else if path.starts_with("/api/install_update") && method == "POST" {
+                        let body_str = if let Some(idx) = request.find("\r\n\r\n") { &request[idx + 4..] } else { "" };
+                        let dl_url = serde_json::from_str::<serde_json::Value>(body_str.trim())
+                            .ok()
+                            .and_then(|v| v.get("download_url").and_then(|u| u.as_str()).map(|s| s.to_string()))
+                            .unwrap_or_default();
+                        let resp = match install_windows_update(&dl_url) {
+                            Ok(()) => br#"{"ok":true}"#.to_vec(),
+                            Err(e) => serde_json::to_vec(&serde_json::json!({"ok":false,"error":e})).unwrap_or_default(),
+                        };
+                        send_http_response(&mut stream, "application/json; charset=utf-8", &resp);
                     } else if path.starts_with("/api/local_music") {
                         let tracks = scan_music_directory();
                         let json_bytes = serde_json::to_vec(&serde_json::json!({

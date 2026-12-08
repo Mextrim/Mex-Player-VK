@@ -42,6 +42,8 @@ public class MainActivity extends Activity {
     LocalServer localServer;
     volatile boolean isAudioPlaying = false;
     private MediaCmdReceiver mediaReceiver;
+    private UpdateDownloadReceiver updateReceiver;
+    volatile long pendingUpdateDownloadId = -1L;
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     @Override
@@ -79,6 +81,14 @@ public class MainActivity extends Activity {
             registerReceiver(mediaReceiver, f, Context.RECEIVER_NOT_EXPORTED);
         } else {
             registerReceiver(mediaReceiver, f);
+        }
+
+        updateReceiver = new UpdateDownloadReceiver(this);
+        IntentFilter uf = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(updateReceiver, uf, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(updateReceiver, uf);
         }
     }
 
@@ -248,11 +258,53 @@ public class MainActivity extends Activity {
         }
     }
 
+    void installApkUpdate(String url) {
+        if (url == null || (!url.startsWith("https://github.com/Mextrim/Mex-Player-VK/") && !url.startsWith("https://objects.githubusercontent.com/"))) {
+            return;
+        }
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            if (dm != null) {
+                DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                req.setTitle("Обновление Mex Player");
+                req.setDescription("Загрузка новой версии APK...");
+                req.setMimeType("application/vnd.android.package-archive");
+                req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "MexPlayer_update.apk");
+                pendingUpdateDownloadId = dm.enqueue(req);
+                Toast.makeText(this, "Загрузка обновления Mex Player...", Toast.LENGTH_SHORT).show();
+            } else {
+                openExternal(url);
+            }
+        } catch (Exception e) {
+            openExternal(url);
+        }
+    }
+
+    void launchDownloadedApk(long downloadId) {
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            if (dm == null) return;
+            Uri apkUri = dm.getUriForDownloadedFile(downloadId);
+            if (apkUri == null) return;
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "Откройте MexPlayer_update.apk в Загрузках", Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override
     protected void onDestroy() {
         if (mediaReceiver != null) {
             try { unregisterReceiver(mediaReceiver); } catch (Exception ignored) {}
             mediaReceiver = null;
+        }
+        if (updateReceiver != null) {
+            try { unregisterReceiver(updateReceiver); } catch (Exception ignored) {}
+            updateReceiver = null;
         }
         Intent svc = new Intent(this, AudioService.class);
         stopService(svc);
@@ -370,6 +422,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void installApkUpdate(String url) {
+            activity.runOnUiThread(new InstallUpdateRunnable(activity, url));
+        }
+
+        @JavascriptInterface
         public void updatePlayback(String title, String artist, boolean playing, boolean isRadio) {
             activity.isAudioPlaying = playing;
             Intent svc = new Intent(activity, AudioService.class);
@@ -406,5 +463,26 @@ public class MainActivity extends Activity {
         private final String filename;
         DownloadRunnable(MainActivity act, String url, String filename) { this.act = act; this.url = url; this.filename = filename; }
         @Override public void run() { act.downloadAudio(url, filename); }
+    }
+
+    private static class InstallUpdateRunnable implements Runnable {
+        private final MainActivity act;
+        private final String url;
+        InstallUpdateRunnable(MainActivity act, String url) { this.act = act; this.url = url; }
+        @Override public void run() { act.installApkUpdate(url); }
+    }
+
+    private static class UpdateDownloadReceiver extends BroadcastReceiver {
+        private final MainActivity act;
+        UpdateDownloadReceiver(MainActivity act) { this.act = act; }
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+            if (id != -1L && id == act.pendingUpdateDownloadId) {
+                act.pendingUpdateDownloadId = -1L;
+                act.launchDownloadedApk(id);
+            }
+        }
     }
 }
