@@ -2590,7 +2590,7 @@ function renderFavRadioGrid() {
         <div style="font-size:38px;color:#ff4d6d;margin-bottom:12px"><i class="fa-regular fa-heart"></i></div>
         <h3 style="font-size:17px;margin-bottom:8px;color:var(--text-primary)">Список любимого радио пуст</h3>
         <p style="font-size:13px;color:var(--text-secondary);max-width:440px;margin:0 auto 18px;line-height:1.5">
-          Нажмите на сердечко на карточке любой радиостанции в разделе «Радио & Миксы» или в нижнем плеере, и она сразу появится здесь.
+          Нажмите на сердечко на карточке любой радиостанции в разделе «Радио» или в нижнем плеере, и она сразу появится здесь.
         </p>
         <button class="btn-primary" onclick="switchTab('radio')">
           <i class="fa-solid fa-radio"></i> Перейти к радиостанциям
