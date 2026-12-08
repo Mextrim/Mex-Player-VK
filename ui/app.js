@@ -1940,7 +1940,9 @@ function updatePlayerUI() {
     }
 
     const btnLike = document.getElementById('btnLikeCurrent');
-    const isFav = favoriteTracks.some(t => t.id === currentTrack.id || (t.title === currentTrack.title && t.artist === currentTrack.artist));
+    const isFav = isCurrentTrackRadio()
+      ? isRadioFavorite(currentTrack)
+      : favoriteTracks.some(t => t.id === currentTrack.id || (t.title === currentTrack.title && t.artist === currentTrack.artist));
     btnLike.classList.toggle('liked', isFav);
     const likeIcon = document.getElementById('currentLikeIcon');
     if (likeIcon) {
@@ -2473,6 +2475,134 @@ function getStationIconClass(station) {
   return genreMap[station.genre] || 'fa-solid fa-radio';
 }
 
+// --- Favorite Radio Stations ---
+let favoriteRadioIds = [];
+try {
+  const savedFavRadio = JSON.parse(safeStorage.get('vk_fav_radio') || '[]');
+  if (Array.isArray(savedFavRadio)) favoriteRadioIds = savedFavRadio.map(String);
+} catch (_) {}
+
+function resolveRadioStation(trackOrStation) {
+  if (!trackOrStation) return null;
+  if (trackOrStation.stationId) {
+    const bySid = radioStations.find(s => s.id === trackOrStation.stationId);
+    if (bySid) return bySid;
+  }
+  const cleanId = String(trackOrStation.id || '').replace(/^radio-/, '');
+  if (cleanId) {
+    const byId = radioStations.find(s => s.id === cleanId);
+    if (byId) return byId;
+  }
+  if (trackOrStation.title) {
+    const byTitle = radioStations.find(s => s.title === trackOrStation.title);
+    if (byTitle) return byTitle;
+  }
+  return null;
+}
+
+function isRadioFavorite(trackOrStation) {
+  const st = resolveRadioStation(trackOrStation);
+  return !!(st && favoriteRadioIds.includes(st.id));
+}
+
+function saveFavoriteRadios() {
+  safeStorage.set('vk_fav_radio', JSON.stringify(favoriteRadioIds));
+  updateFavRadioBadges();
+}
+
+function updateFavRadioBadges() {
+  const count = favoriteRadioIds.filter(id => radioStations.some(s => s.id === id)).length;
+  const navBadge = document.getElementById('favRadioCount');
+  if (navBadge) navBadge.textContent = String(count);
+  const filterCnt = document.getElementById('radioFavFilterCount');
+  if (filterCnt) filterCnt.textContent = String(count);
+}
+
+function toggleFavoriteRadio(stationId, e = null) {
+  if (e) e.stopPropagation();
+  const st = radioStations.find(s => s.id === stationId);
+  if (!st) return;
+  const idx = favoriteRadioIds.indexOf(st.id);
+  let added = false;
+  if (idx >= 0) {
+    favoriteRadioIds.splice(idx, 1);
+  } else {
+    favoriteRadioIds.unshift(st.id);
+    added = true;
+  }
+  saveFavoriteRadios();
+  renderGenreGrid();
+  renderRadioGrid(currentRadioFilter);
+  renderFavRadioGrid();
+  updatePlayerUI();
+  showToast(
+    added ? `«${st.title}» добавлено в Любимое радио` : `«${st.title}» удалено из Любимого радио`,
+    added ? 'fa-solid fa-heart' : 'fa-regular fa-heart'
+  );
+}
+
+function buildRadioCardElement(station, isHome) {
+  const isStationPlaying = currentTrack && (currentTrack.src === station.src || currentTrack.title === station.title) && isPlaying;
+  const isLiked = favoriteRadioIds.includes(station.id);
+  const card = document.createElement('div');
+  card.className = `card-item ${isStationPlaying ? 'playing' : ''}`;
+  card.dataset.stationId = station.id;
+
+  card.innerHTML = `
+    <div class="card-art">
+      <img src="${station.cover}" alt="${escapeHtml(station.title)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=getRadioSvgFallback('${station.id}')">
+      <button class="card-fav-btn ${isLiked ? 'liked' : ''}" title="${isLiked ? 'Убрать из Любимого радио' : 'Добавить в Любимое радио'}" onclick="toggleFavoriteRadio('${station.id}', event)">
+        <i class="${isLiked ? 'fa-solid' : 'fa-regular'} fa-heart"></i>
+      </button>
+      ${stationBadgeHtml(station, isStationPlaying, isHome)}
+      ${isStationPlaying ? `
+        <div class="card-eq-bars">
+          <div class="card-eq-bar"></div>
+          <div class="card-eq-bar"></div>
+          <div class="card-eq-bar"></div>
+          <div class="card-eq-bar"></div>
+        </div>` : ''}
+      <div class="card-play-btn">
+        <i class="${isStationPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play'}"></i>
+      </div>
+    </div>
+    <div class="card-title">${station.title}</div>
+    <div class="card-subtitle">${station.subtitle}</div>
+  `;
+  card.onclick = (e) => {
+    if (e.target.closest('.card-fav-btn') || e.target.closest('.card-badge.quality')) return;
+    playStation(station);
+  };
+  return card;
+}
+
+function renderFavRadioGrid() {
+  const container = document.getElementById('favRadioGrid');
+  if (!container) return;
+  container.innerHTML = '';
+  const favStations = favoriteRadioIds
+    .map(id => radioStations.find(s => s.id === id))
+    .filter(Boolean);
+
+  if (favStations.length === 0) {
+    container.innerHTML = `
+      <div style="grid-column:1 / -1;text-align:center;padding:48px 20px;background:var(--bg-card);border:1px dashed var(--border-color);border-radius:18px">
+        <div style="font-size:38px;color:#ff4d6d;margin-bottom:12px"><i class="fa-regular fa-heart"></i></div>
+        <h3 style="font-size:17px;margin-bottom:8px;color:var(--text-primary)">Список любимого радио пуст</h3>
+        <p style="font-size:13px;color:var(--text-secondary);max-width:440px;margin:0 auto 18px;line-height:1.5">
+          Нажмите на сердечко на карточке любой радиостанции в разделе «Радио & Миксы» или в нижнем плеере, и она сразу появится здесь.
+        </p>
+        <button class="btn-primary" onclick="switchTab('radio')">
+          <i class="fa-solid fa-radio"></i> Перейти к радиостанциям
+        </button>
+      </div>`;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  favStations.forEach(station => frag.appendChild(buildRadioCardElement(station, false)));
+  container.appendChild(frag);
+}
+
 function renderGenreGrid() {
   const container = document.getElementById('genreGrid');
   if (!container) return;
@@ -2481,33 +2611,9 @@ function renderGenreGrid() {
   const featuredIds = ['ep', 'record', 'dfm', 'newradio', 'rusradio', 'nashe', 'rec_phonk', 'rec_bighits', 'montecarlo', 'rec_sd90'];
   const featured = radioStations.filter(s => featuredIds.includes(s.id));
 
-  featured.forEach(station => {
-    const isStationPlaying = currentTrack && (currentTrack.src === station.src || currentTrack.title === station.title) && isPlaying;
-    const card = document.createElement('div');
-    card.className = `card-item ${isStationPlaying ? 'playing' : ''}`;
-    card.dataset.stationId = station.id;
-
-    card.innerHTML = `
-      <div class="card-art">
-        <img src="${station.cover}" alt="${escapeHtml(station.title)}" onerror="this.onerror=null;this.src=getRadioSvgFallback('${station.id}')">
-        ${stationBadgeHtml(station, isStationPlaying, true)}
-        ${isStationPlaying ? `
-          <div class="card-eq-bars">
-            <div class="card-eq-bar"></div>
-            <div class="card-eq-bar"></div>
-            <div class="card-eq-bar"></div>
-            <div class="card-eq-bar"></div>
-          </div>` : ''}
-        <div class="card-play-btn">
-          <i class="${isStationPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play'}"></i>
-        </div>
-      </div>
-      <div class="card-title">${station.title}</div>
-      <div class="card-subtitle">${station.subtitle}</div>
-    `;
-    card.onclick = () => playStation(station);
-    container.appendChild(card);
-  });
+  const frag = document.createDocumentFragment();
+  featured.forEach(station => frag.appendChild(buildRadioCardElement(station, true)));
+  container.appendChild(frag);
 }
 
 function filterRadio(genre, btn) {
@@ -2516,8 +2622,10 @@ function filterRadio(genre, btn) {
   const activeBtn = btn || document.querySelector(`.radio-filter-btn[data-genre="${genre}"]`);
   if (activeBtn) activeBtn.classList.add('active');
 
+  const favCount = favoriteRadioIds.filter(id => radioStations.some(s => s.id === id)).length;
   const titles = {
     all: `<span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-solid fa-radio"></i></span> Все радиостанции (${radioStations.length})`,
+    fav: `<span class="section-icon-badge" style="color:#ff4d6d;background:rgba(255,77,109,0.16)"><i class="fa-solid fa-heart"></i></span> Любимое радио (${favCount})`,
     top: `<span class="section-icon-badge" style="color:#f59e0b;background:rgba(245,158,11,0.14)"><i class="fa-solid fa-fire"></i></span> Топовые FM радиостанции (${radioStations.filter(s => s.genre === 'top').length})`,
     club: `<span class="section-icon-badge" style="color:#38bdf8;background:rgba(56,189,248,0.14)"><i class="fa-solid fa-bolt"></i></span> Клуб & EDM потоки (${radioStations.filter(s => s.genre === 'club').length})`,
     bass: `<span class="section-icon-badge" style="color:#ef4444;background:rgba(239,68,68,0.14)"><i class="fa-solid fa-car"></i></span> Phonk, Trap & D&B (${radioStations.filter(s => s.genre === 'bass').length})`,
@@ -2542,35 +2650,18 @@ function renderRadioGrid(genre = 'all') {
 
   const list = (genre === 'all')
     ? radioStations
-    : radioStations.filter(s => s.genre === genre);
+    : (genre === 'fav')
+      ? favoriteRadioIds.map(id => radioStations.find(s => s.id === id)).filter(Boolean)
+      : radioStations.filter(s => s.genre === genre);
 
-  list.forEach(station => {
-    const isStationPlaying = currentTrack && (currentTrack.src === station.src || currentTrack.title === station.title) && isPlaying;
-    const card = document.createElement('div');
-    card.className = `card-item ${isStationPlaying ? 'playing' : ''}`;
-    card.dataset.stationId = station.id;
+  if (genre === 'fav' && list.length === 0) {
+    container.innerHTML = '<div style="grid-column:1 / -1;text-align:center;padding:36px;color:var(--text-muted)">Нажмите ❤️ на любой радиостанции, чтобы добавить её в Любимое радио</div>';
+    return;
+  }
 
-    card.innerHTML = `
-      <div class="card-art">
-        <img src="${station.cover}" alt="${escapeHtml(station.title)}" onerror="this.onerror=null;this.src=getRadioSvgFallback('${station.id}')">
-        ${stationBadgeHtml(station, isStationPlaying, false)}
-        ${isStationPlaying ? `
-          <div class="card-eq-bars">
-            <div class="card-eq-bar"></div>
-            <div class="card-eq-bar"></div>
-            <div class="card-eq-bar"></div>
-            <div class="card-eq-bar"></div>
-          </div>` : ''}
-        <div class="card-play-btn">
-          <i class="${isStationPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play'}"></i>
-        </div>
-      </div>
-      <div class="card-title">${station.title}</div>
-      <div class="card-subtitle">${station.subtitle}</div>
-    `;
-    card.onclick = () => playStation(station);
-    container.appendChild(card);
-  });
+  const frag = document.createDocumentFragment();
+  list.forEach(station => frag.appendChild(buildRadioCardElement(station, false)));
+  container.appendChild(frag);
 }
 
 function stopActiveRadioPoller() {}
@@ -2588,6 +2679,9 @@ function switchTab(tabId) {
   const activeSection = document.getElementById(`view-${tabId}`);
   if (activeSection) activeSection.classList.add('active');
 
+  if (tabId === 'favradio') {
+    renderFavRadioGrid();
+  }
   if (tabId !== 'obs') {
     clearTimeout(obsPreviewState.timer);
     const prevIframe = document.getElementById('obsPreviewIframe');
@@ -3161,6 +3255,13 @@ function clearSearch() {
 // Favorites & Library management
 function toggleFavorite(e, track, btnEl = null) {
   if (e) e.stopPropagation();
+  if (track && (track.isRadio || !track.duration)) {
+    const st = resolveRadioStation(track);
+    if (st) {
+      toggleFavoriteRadio(st.id, null);
+      return;
+    }
+  }
   const index = favoriteTracks.findIndex(t => t.id === track.id || (t.title === track.title && t.artist === track.artist));
   let nowLiked = false;
   if (index >= 0) {
@@ -4386,6 +4487,7 @@ function initApp() {
     const shortNavLabels = {
       'tab-home': 'Главная',
       'tab-radio': 'Радио',
+      'tab-favradio': 'Любимое',
       'tab-charts': 'Чарты',
       'tab-mymusic': 'Музыка',
       'tab-local': 'Файлы',
@@ -4471,6 +4573,8 @@ function initApp() {
       isShuffle = safeStorage.get('vkplayer_shuffle') === '1';
       repeatMode = parseInt(safeStorage.get('vkplayer_repeat') || '0', 10) || 0;
       syncPlaybackModeUI();
+      updateFavRadioBadges();
+      renderFavRadioGrid();
       loadVkCharts('top100');
       loadSavedSession();
       loadCachedTracks(true);

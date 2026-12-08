@@ -6,7 +6,7 @@
   <title>Mex Player</title>
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="stylesheet" href="fontawesome.min.css">
-  <link rel="stylesheet" href="style.css?v=1.7.3">
+  <link rel="stylesheet" href="style.css?v=1.7.4">
 </head>
 <body>
 
@@ -32,7 +32,7 @@
           </svg>
         </div>
         <span class="brand-name">Mex Player</span>
-        <span class="badge-brand" id="titlebarVersionBadge">v1.7.3</span>
+        <span class="badge-brand" id="titlebarVersionBadge">v1.7.4</span>
       </div>
     </div>
 
@@ -88,6 +88,11 @@
       <div class="nav-item" onclick="switchTab('radio')" id="tab-radio">
         <i class="fa-solid fa-radio"></i>
         <span>Радио & Миксы</span>
+      </div>
+      <div class="nav-item" onclick="switchTab('favradio')" id="tab-favradio">
+        <i class="fa-solid fa-heart"></i>
+        <span>Любимое радио</span>
+        <span class="badge" id="favRadioCount">0</span>
       </div>
       <div class="nav-item" onclick="switchTab('charts')" id="tab-charts">
         <i class="fa-solid fa-fire-flame-curved"></i>
@@ -273,6 +278,9 @@
           <button class="radio-filter-btn active" data-genre="all" onclick="filterRadio('all', this)">
             <i class="fa-solid fa-tower-broadcast"></i> Все (60)
           </button>
+          <button class="radio-filter-btn" data-genre="fav" onclick="filterRadio('fav', this)">
+            <i class="fa-solid fa-heart"></i> Любимое (<span id="radioFavFilterCount">0</span>)
+          </button>
           <button class="radio-filter-btn" data-genre="top" onclick="filterRadio('top', this)">
             <i class="fa-solid fa-fire"></i> Топ FM (10)
           </button>
@@ -299,6 +307,20 @@
         </div>
 
         <div class="cards-grid" id="radioGrid"></div>
+      </section>
+
+      <!-- View: Favorite Radio -->
+      <section class="view-section" id="view-favradio">
+        <div class="section-header">
+          <h2 class="section-title"><span class="section-icon-badge" style="color:#ff4d6d;background:rgba(255,77,109,0.16)"><i class="fa-solid fa-heart"></i></span> Любимое радио</h2>
+          <div class="section-actions">
+            <button class="btn-ghost" onclick="switchTab('radio')">
+              <i class="fa-solid fa-radio"></i>
+              Все радиостанции
+            </button>
+          </div>
+        </div>
+        <div class="cards-grid" id="favRadioGrid"></div>
       </section>
 
       <!-- View: My Music -->
@@ -919,7 +941,7 @@
               <i class="fa-solid fa-cloud-arrow-down"></i>
             </div>
             <div style="flex:1">
-              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.7.3</span></h3>
+              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.7.4</span></h3>
               <p class="settings-card-desc" id="updateStatusText">Автоматическая проверка новых релизов на GitHub включена.</p>
             </div>
           </div>
@@ -1357,6 +1379,6 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=1.7.3"></script>
+  <script src="app.js?v=1.7.4"></script>
 </body>
 </html>
