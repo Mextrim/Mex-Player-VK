@@ -1261,6 +1261,31 @@ function playTrack(track, playlist = null) {
   audio.volume = isMuted ? 0 : volume;
   audio.muted = isMuted;
 
+  const beginAudioPlay = () => {
+    if (currentTrack !== track) return;
+    const playPromise = audio.play();
+    if (playPromise !== undefined) {
+      playPromise.then(() => {
+        ipcSend('log', {
+          log: `audio.play() SUCCESS: "${track.title}" (vol: ${audio.volume}, muted: ${audio.muted})`
+        });
+        isPlaying = true;
+        updatePlayerUI();
+        syncTrackState(true);
+      }).catch(err => {
+        if (err && err.name === 'AbortError') return;
+        ipcSend('log', {
+          log: `audio.play() FAILED for "${track.title}": ${err.name} - ${err.message}`
+        });
+        console.warn('Playback notice:', err);
+        isPlaying = false;
+        updatePlayerUI();
+        syncTrackState(false);
+        showToast(`Ошибка воспроизведения: ${err.message}`, 'fa-solid fa-triangle-exclamation');
+      });
+    }
+  };
+
   // Update audio source if changed (with lazy-loaded HLS support if needed)
   if (track.src && track.src.includes('.m3u8')) {
     const startHls = (HlsLib) => {
@@ -1269,36 +1294,48 @@ function playTrack(track, playlist = null) {
         if (window.currentHls) {
           window.currentHls.destroy();
         }
-        const hls = new HlsLib();
+        const hls = new HlsLib({ enableWorker: true, lowLatencyMode: false });
         hls.loadSource(track.src);
         hls.attachMedia(audio);
-        if (track.hlsKbps) {
-          hls.on(HlsLib.Events.MANIFEST_PARSED, (_, data) => {
+        hls.on(HlsLib.Events.MANIFEST_PARSED, (_, data) => {
+          if (currentTrack !== track) return;
+          if (track.hlsKbps && data && Array.isArray(data.levels)) {
             let best = 0, diff = Infinity;
             data.levels.forEach((l, i) => {
               const d = Math.abs((l.bitrate || l.averageBitrate || 0) / 1000 - track.hlsKbps);
               if (d < diff) { diff = d; best = i; }
             });
             hls.currentLevel = best;
-          });
-        }
+          }
+          beginAudioPlay();
+        });
         hls.on(HlsLib.Events.ERROR, (_, d) => {
           if (!d || !d.fatal) return;
           hls.destroy();
           if (window.currentHls === hls) window.currentHls = null;
-          if (track.fallbackSrc && currentTrack === track) {
+          if (currentTrack !== track) return;
+          if (track.fallbackSrc) {
             showToast('Поток HLS недоступен — включён стандартный', 'fa-solid fa-triangle-exclamation');
             audio.src = track.fallbackSrc;
             audio.load();
-            audio.play().catch(() => {});
+            beginAudioPlay();
+          } else if (audio.canPlayType && audio.canPlayType('application/vnd.apple.mpegurl')) {
+            audio.src = track.src;
+            audio.load();
+            beginAudioPlay();
+          } else {
+            isPlaying = false;
+            updatePlayerUI();
+            syncTrackState(false);
+            showToast('Не удалось загрузить поток трека', 'fa-solid fa-triangle-exclamation');
           }
         });
         window.currentHls = hls;
-        audio.play().catch(() => {});
       } else {
         const plainSrc = (track.isRadio && track.fallbackSrc) ? track.fallbackSrc : track.src;
         if (audio.src !== plainSrc) audio.src = plainSrc;
-        audio.play().catch(() => {});
+        audio.load();
+        beginAudioPlay();
       }
     };
     if (window.Hls) {
@@ -1315,28 +1352,7 @@ function playTrack(track, playlist = null) {
       audio.src = track.src;
       if (isRadio) audio.load();
     }
-  }
-
-  const playPromise = audio.play();
-  if (playPromise !== undefined) {
-    playPromise.then(() => {
-      ipcSend('log', {
-        log: `audio.play() SUCCESS: "${track.title}" (vol: ${audio.volume}, muted: ${audio.muted})`
-      });
-      isPlaying = true;
-      updatePlayerUI();
-      syncTrackState(true);
-    }).catch(err => {
-      if (err && err.name === 'AbortError') return;
-      ipcSend('log', {
-        log: `audio.play() FAILED for "${track.title}": ${err.name} - ${err.message}`
-      });
-      console.warn('Playback notice:', err);
-      isPlaying = false;
-      updatePlayerUI();
-      syncTrackState(false);
-      showToast(`Ошибка воспроизведения: ${err.message}`, 'fa-solid fa-triangle-exclamation');
-    });
+    beginAudioPlay();
   }
 
   isPlaying = true;
@@ -3615,6 +3631,18 @@ function initApp() {
       const el = document.querySelector(`#${id} span`);
       if (el) el.textContent = shortNavLabels[id];
     });
+    const localTitle = document.querySelector('#view-local .section-title');
+    if (localTitle) {
+      localTitle.innerHTML = '<span class="section-icon-badge" style="color:#38bdf8;background:rgba(56,189,248,0.14)"><i class="fa-solid fa-mobile-screen"></i></span> Локальная музыка на телефоне';
+    }
+    const localScanBtn = document.querySelector('#view-local .section-actions button');
+    if (localScanBtn) {
+      localScanBtn.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i> Сканировать музыку на телефоне';
+    }
+    const dropTitle = document.querySelector('#view-local .dropzone h3');
+    if (dropTitle) {
+      dropTitle.textContent = 'Нажмите, чтобы выбрать аудиофайлы';
+    }
   }
   ipcSend('log', { log: 'initApp started' });
 
