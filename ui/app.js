@@ -4202,8 +4202,11 @@ async function checkForAppUpdates(manual = false) {
   try {
     const res = await fetch('http://127.0.0.1:37456/api/check_update', { cache: 'no-store' });
     const data = await res.json();
-    if (verBadge && data.current_version) {
-      verBadge.textContent = `v${data.current_version}`;
+    if (data && data.current_version) {
+      const vTxt = `v${data.current_version}`;
+      if (verBadge) verBadge.textContent = vTxt;
+      const tbVer = document.getElementById('titlebarVersionBadge');
+      if (tbVer) tbVer.textContent = vTxt;
     }
     if (!data || !data.ok) {
       if (manual) {

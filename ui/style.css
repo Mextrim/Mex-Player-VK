@@ -3612,8 +3612,16 @@ body.android-app .vol-container {
     gap: 4px;
   }
 
-  .brand-name, .badge-brand {
+  .brand-name {
     display: none;
+  }
+
+  .badge-brand {
+    display: inline-flex;
+    align-items: center;
+    font-size: 10px;
+    padding: 2px 6px;
+    letter-spacing: 0.2px;
   }
 
   .brand-icon {
