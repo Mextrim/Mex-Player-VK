@@ -1294,8 +1294,9 @@ function playTrack(track, playlist = null) {
     }
   };
 
-  // Update audio source if changed (with lazy-loaded HLS support if needed)
-  if (track.src && track.src.includes('.m3u8')) {
+  // Update audio source if changed (prefer local Android offline cache when available)
+  const effectiveSrc = (typeof getEffectiveTrackSrc === 'function') ? getEffectiveTrackSrc(track) : track.src;
+  if (effectiveSrc && effectiveSrc.includes('.m3u8')) {
     const startHls = (HlsLib) => {
       if (currentTrack !== track) return;
       if (HlsLib && HlsLib.isSupported()) {
@@ -1303,7 +1304,7 @@ function playTrack(track, playlist = null) {
           window.currentHls.destroy();
         }
         const hls = new HlsLib({ enableWorker: true, lowLatencyMode: false });
-        hls.loadSource(track.src);
+        hls.loadSource(effectiveSrc);
         hls.attachMedia(audio);
         hls.on(HlsLib.Events.MANIFEST_PARSED, (_, data) => {
           if (currentTrack !== track) return;
@@ -1328,7 +1329,7 @@ function playTrack(track, playlist = null) {
             audio.load();
             beginAudioPlay();
           } else if (audio.canPlayType && audio.canPlayType('application/vnd.apple.mpegurl')) {
-            audio.src = track.src;
+            audio.src = effectiveSrc;
             audio.load();
             beginAudioPlay();
           } else {
@@ -1340,7 +1341,7 @@ function playTrack(track, playlist = null) {
         });
         window.currentHls = hls;
       } else {
-        const plainSrc = (track.isRadio && track.fallbackSrc) ? track.fallbackSrc : track.src;
+        const plainSrc = (track.isRadio && track.fallbackSrc) ? track.fallbackSrc : effectiveSrc;
         if (audio.src !== plainSrc) audio.src = plainSrc;
         audio.load();
         beginAudioPlay();
@@ -1356,8 +1357,8 @@ function playTrack(track, playlist = null) {
       window.currentHls.destroy();
       window.currentHls = null;
     }
-    if (audio.src !== track.src || isRadio) {
-      audio.src = track.src;
+    if (audio.src !== effectiveSrc || isRadio) {
+      audio.src = effectiveSrc;
       if (isRadio) audio.load();
     }
     beginAudioPlay();
@@ -2101,6 +2102,10 @@ function renderTrackList(tracks, targetElementId) {
     const canAddToVk = allowAddVk && !track.isRadio && track.owner_id && track.id;
     const alreadyInMy = canAddToVk && isTrackInMyMusic(track);
     const coverPlayIcon = isPlayingCurrent && isPlaying ? 'fa-pause' : 'fa-play';
+    const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
+    const canCacheOffline = isAndroid && !track.isRadio && track.src && !String(track.id || '').startsWith('local-');
+    const isCached = canCacheOffline && isTrackCached(track);
+    const canDownloadMp3 = !track.isRadio && track.src && !String(track.id || '').startsWith('local-');
 
     row.innerHTML = `
       <div class="track-num ${rankClass}">${index + 1}</div>
@@ -2111,7 +2116,7 @@ function renderTrackList(tracks, targetElementId) {
         </div>
       </div>
       <div class="track-info">
-        <div class="track-title">${escapeHtml(track.title)}</div>
+        <div class="track-title">${escapeHtml(track.title)}${isCached ? ' <span class="offline-pill" title="Доступно без интернета"><i class="fa-solid fa-circle-check"></i></span>' : ''}</div>
         <div class="track-artist">${escapeHtml(track.artist)}</div>
       </div>
       <div class="track-album">${escapeHtml(track.album || 'Сингл')}</div>
@@ -2121,23 +2126,31 @@ function renderTrackList(tracks, targetElementId) {
           <button class="track-act-btn btn-add-vk ${alreadyInMy ? 'added' : ''}" title="${alreadyInMy ? 'Уже в Моей музыке VK' : 'Добавить к себе на страницу VK'}">
             <i class="fa-solid ${alreadyInMy ? 'fa-check' : 'fa-plus'}"></i>
           </button>` : ''}
+        ${canCacheOffline ? `
+          <button class="track-act-btn btn-cache ${isCached ? 'cached' : ''}" title="${isCached ? 'В кэше (доступно офлайн) — нажмите, чтобы удалить' : 'Сохранить в кэш (офлайн)'}">
+            <i class="fa-solid ${isCached ? 'fa-circle-check' : 'fa-cloud-arrow-down'}"></i>
+          </button>` : ''}
         <button class="track-act-btn btn-fav ${track.liked ? 'liked' : ''}" title="Нравится">
           <i class="${track.liked ? 'fa-solid' : 'fa-regular'} fa-heart"></i>
         </button>
-        <button class="track-act-btn btn-dl" title="Скачать MP3">
-          <i class="fa-solid fa-download"></i>
-        </button>
+        ${canDownloadMp3 ? `
+          <button class="track-act-btn btn-dl" title="Скачать MP3">
+            <i class="fa-solid fa-download"></i>
+          </button>` : ''}
       </div>
     `;
 
     const addVkBtn = row.querySelector('.btn-add-vk');
     if (addVkBtn) addVkBtn.addEventListener('click', (e) => addToVkPage(e, track, addVkBtn));
 
+    const cacheBtn = row.querySelector('.btn-cache');
+    if (cacheBtn) cacheBtn.addEventListener('click', (e) => toggleCacheTrack(e, track, cacheBtn));
+
     const favBtn = row.querySelector('.btn-fav');
     if (favBtn) favBtn.addEventListener('click', (e) => toggleFavorite(e, track));
 
     const dlBtn = row.querySelector('.btn-dl');
-    if (dlBtn) dlBtn.addEventListener('click', (e) => downloadTrack(e, track));
+    if (dlBtn) dlBtn.addEventListener('click', (e) => downloadTrack(e, track, dlBtn));
 
     row.addEventListener('click', (e) => {
       if (!e.target.closest('.track-act-btn')) {
@@ -2963,23 +2976,285 @@ function playAll(tracks) {
   }
 }
 
-// Download Track
-function downloadTrack(e, track) {
-  if (e) e.stopPropagation();
-  const a = document.createElement('a');
-  a.href = track.src;
-  a.download = `${track.artist} - ${track.title}.mp3`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+// --- Offline Audio Cache (Android) & Native MP3 Downloads (PC & Android) ---
+const cachedTracksMap = new Map();
+let cachedTracksList = [];
+let cacheBatchRunning = false;
 
-  // Notify backend for native file download
-  ipcSend('save_track', { title: track.title, artist: track.artist, url: track.src });
+function getTrackCacheKey(track) {
+  if (!track) return '';
+  if (track.cache_key) return String(track.cache_key);
+  if (track.owner_id && track.id) return `vk_${track.owner_id}_${track.id}`;
+  const raw = `${track.artist || ''}_${track.title || ''}`.toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
+  }
+  return `tr_${Math.abs(hash)}`;
+}
+
+function isTrackCached(track) {
+  const key = getTrackCacheKey(track);
+  return !!(key && cachedTracksMap.has(key));
+}
+
+function getEffectiveTrackSrc(track) {
+  if (!track) return '';
+  if (!track.isRadio && (window.MexAndroid || document.body.classList.contains('android-app'))) {
+    const key = getTrackCacheKey(track);
+    const cached = key ? cachedTracksMap.get(key) : null;
+    if (cached && cached.src) return cached.src;
+  }
+  return track.src || '';
+}
+
+function formatBytesMb(bytes) {
+  const b = Number(bytes) || 0;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} КБ`;
+  return `${(b / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+async function loadCachedTracks(rerender = true) {
+  if (!window.MexAndroid && !document.body.classList.contains('android-app')) return;
+  try {
+    const resp = await fetch('http://127.0.0.1:37456/api/cache/list');
+    const data = await resp.json();
+    if (!data || !data.ok) return;
+    cachedTracksMap.clear();
+    cachedTracksList = (data.tracks || []).map(t => ({
+      ...t,
+      cache_key: t.cache_key,
+      cached: true
+    }));
+    cachedTracksList.forEach(t => {
+      if (t.cache_key) cachedTracksMap.set(t.cache_key, t);
+    });
+    const statsEl = document.getElementById('offlineCacheStats');
+    if (statsEl) {
+      statsEl.textContent = `${cachedTracksList.length} треков · ${formatBytesMb(data.total_bytes || 0)} — доступно без интернета`;
+    }
+    const listEl = document.getElementById('cachedTrackList');
+    if (listEl) {
+      if (cachedTracksList.length === 0) {
+        listEl.innerHTML = '<div style="text-align:center;padding:14px 8px;color:var(--text-muted);font-size:12px">Нажмите иконку облака рядом с любым треком VK, чтобы слушать его без интернета</div>';
+      } else {
+        renderTrackList('cachedTrackList', cachedTracksList, false);
+      }
+    }
+    if (rerender && typeof myMusicTracks !== 'undefined' && myMusicTracks.length > 0) {
+      renderTrackList('myMusicTrackList', myMusicTracks, false);
+    }
+  } catch (err) {
+    console.warn('loadCachedTracks error:', err);
+  }
+}
+
+async function toggleCacheTrack(e, track, btnEl) {
+  if (e) e.stopPropagation();
+  if (!track) return;
+  const key = getTrackCacheKey(track);
+  if (!key) return;
+
+  if (isTrackCached(track)) {
+    try {
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+      }
+      const resp = await fetch('http://127.0.0.1:37456/api/cache/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key })
+      });
+      const data = await resp.json();
+      if (data && data.ok) {
+        cachedTracksMap.delete(key);
+        showToast(`Удалено из кэша: ${track.title}`, 'fa-solid fa-trash');
+        await loadCachedTracks(true);
+      }
+    } catch (_) {
+      showToast('Не удалось удалить из кэша', 'fa-solid fa-triangle-exclamation');
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+    return;
+  }
+
+  if (!track.src || track.src.includes('.m3u8')) {
+    showToast('Для этого трека нет прямой MP3-ссылки для кэша', 'fa-solid fa-triangle-exclamation');
+    return;
+  }
+
+  try {
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+    }
+    showToast(`Кэшируем: ${track.title}...`, 'fa-solid fa-cloud-arrow-down');
+    const resp = await fetch('http://127.0.0.1:37456/api/cache/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        key,
+        id: track.id,
+        owner_id: track.owner_id || 0,
+        title: track.title || '',
+        artist: track.artist || '',
+        album: track.album || 'VK Музыка (Кэш)',
+        duration: track.duration || 0,
+        cover: track.cover || '',
+        url: track.src
+      })
+    });
+    const data = await resp.json();
+    if (data && data.ok) {
+      showToast(`В кэше (офлайн): ${track.title} (${formatBytesMb(data.size)})`, 'fa-solid fa-circle-check');
+      await loadCachedTracks(true);
+    } else {
+      showToast(`Ошибка кэширования: ${(data && data.error) || 'неизвестная ошибка'}`, 'fa-solid fa-triangle-exclamation');
+      if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-cloud-arrow-down"></i>';
+    }
+  } catch (_) {
+    showToast('Ошибка сети при кэшировании трека', 'fa-solid fa-triangle-exclamation');
+    if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-cloud-arrow-down"></i>';
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+async function toggleCacheAllVk() {
+  const btn = document.getElementById('btnCacheAllVk');
+  if (cacheBatchRunning) {
+    cacheBatchRunning = false;
+    if (btn) btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-down"></i> В кэш (офлайн)';
+    showToast('Пакетное кэширование остановлено', 'fa-solid fa-stop');
+    return;
+  }
+  const sourceList = (typeof myMusicTracks !== 'undefined' ? myMusicTracks : []).filter(t => t && t.src && !t.isRadio && !t.src.includes('.m3u8') && !isTrackCached(t));
+  if (sourceList.length === 0) {
+    showToast('Все доступные треки уже в офлайн-кэше!', 'fa-solid fa-circle-check');
+    return;
+  }
+  cacheBatchRunning = true;
+  let done = 0;
+  const total = sourceList.length;
+  showToast(`Кэшируем ${total} треков для офлайн-прослушивания...`, 'fa-solid fa-cloud-arrow-down');
+  for (const track of sourceList) {
+    if (!cacheBatchRunning) break;
+    if (btn) btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${done}/${total}`;
+    try {
+      const key = getTrackCacheKey(track);
+      const resp = await fetch('http://127.0.0.1:37456/api/cache/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key,
+          id: track.id,
+          owner_id: track.owner_id || 0,
+          title: track.title || '',
+          artist: track.artist || '',
+          album: track.album || 'VK Музыка (Кэш)',
+          duration: track.duration || 0,
+          cover: track.cover || '',
+          url: track.src
+        })
+      });
+      const data = await resp.json();
+      if (data && data.ok) done++;
+    } catch (_) {}
+  }
+  cacheBatchRunning = false;
+  if (btn) btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-down"></i> В кэш (офлайн)';
+  await loadCachedTracks(true);
+  showToast(`Сохранено в офлайн-кэш: ${done} из ${total}`, 'fa-solid fa-circle-check');
+}
+
+function playCachedTracks() {
+  if (cachedTracksList.length > 0) {
+    playTrack(cachedTracksList[0], cachedTracksList);
+  } else {
+    showToast('Офлайн-кэш пока пуст', 'fa-solid fa-cloud-arrow-down');
+  }
+}
+
+async function clearAudioCache() {
+  if (cachedTracksList.length === 0) {
+    showToast('Кэш уже пуст', 'fa-solid fa-circle-check');
+    return;
+  }
+  try {
+    await fetch('http://127.0.0.1:37456/api/cache/clear', { method: 'POST' });
+    cachedTracksMap.clear();
+    cachedTracksList = [];
+    await loadCachedTracks(true);
+    showToast('Офлайн-кэш очищен', 'fa-solid fa-trash');
+  } catch (_) {
+    showToast('Ошибка очистки кэша', 'fa-solid fa-triangle-exclamation');
+  }
+}
+
+function openDownloadsFolder() {
+  fetch('http://127.0.0.1:37456/api/open_downloads_dir', { method: 'POST' }).catch(() => {});
+}
+
+// Download Track as real MP3 (PC -> Music\Mex Player, Android -> Download/Mex Player)
+async function downloadTrack(e, track, btnEl) {
+  if (e) e.stopPropagation();
+  if (!track || track.isRadio) {
+    showToast('Радиопоток нельзя скачать как MP3', 'fa-solid fa-triangle-exclamation');
+    return;
+  }
+  const key = getTrackCacheKey(track);
+  const srcUrl = track.src || '';
+  if (!srcUrl && !isTrackCached(track)) {
+    showToast('Ссылка на MP3 недоступна для этого трека', 'fa-solid fa-triangle-exclamation');
+    return;
+  }
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+  }
+  showToast(`Скачиваем MP3: ${track.artist} — ${track.title}...`, 'fa-solid fa-download');
+  try {
+    const resp = await fetch('http://127.0.0.1:37456/api/download_mp3', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: srcUrl,
+        title: track.title || '',
+        artist: track.artist || '',
+        key
+      })
+    });
+    const data = await resp.json();
+    if (data && data.ok) {
+      const where = (window.MexAndroid || document.body.classList.contains('android-app'))
+        ? 'Загрузки / Mex Player'
+        : 'Музыка \\ Mex Player';
+      showToast(`Сохранено MP3 (${where}): ${data.filename}`, 'fa-solid fa-circle-check');
+      if (btnEl) {
+        btnEl.innerHTML = '<i class="fa-solid fa-check"></i>';
+        btnEl.classList.add('downloaded');
+        setTimeout(() => {
+          btnEl.innerHTML = '<i class="fa-solid fa-download"></i>';
+          btnEl.classList.remove('downloaded');
+        }, 2500);
+      }
+    } else {
+      showToast(`Ошибка скачивания: ${(data && data.error) || 'не удалось сохранить'}`, 'fa-solid fa-triangle-exclamation');
+      if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-download"></i>';
+    }
+  } catch (err) {
+    showToast('Не удалось скачать MP3', 'fa-solid fa-triangle-exclamation');
+    if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-download"></i>';
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
 }
 
 function downloadCurrentTrack() {
   if (currentTrack) {
-    downloadTrack(null, currentTrack);
+    downloadTrack(null, currentTrack, null);
   }
 }
 
@@ -3710,6 +3985,7 @@ function initApp() {
       setupEqualizerUI();
       loadVkCharts('top100');
       loadSavedSession();
+      loadCachedTracks(false);
 
       if (!window.MexAndroid && !document.body.classList.contains('android-app')) {
         const syncDiscordStatus = () => {

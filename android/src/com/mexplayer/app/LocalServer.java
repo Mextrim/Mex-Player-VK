@@ -1,10 +1,13 @@
 package com.mexplayer.app;
 
 import android.content.ContentUris;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.provider.MediaStore;
 
 import org.json.JSONArray;
@@ -18,6 +21,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -37,7 +42,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37456;
-    public static final String APP_VERSION = "1.5.0";
+    public static final String APP_VERSION = "1.6.0";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
@@ -47,6 +52,9 @@ public class LocalServer {
     private final Context context;
     private final AssetManager assets;
     private final File sessionFile;
+    private final File cacheDir;
+    private final File cacheIndexFile;
+    private final Object cacheLock = new Object();
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private volatile boolean running = false;
     private ServerSocket serverSocket;
@@ -56,6 +64,9 @@ public class LocalServer {
         this.context = ctx.getApplicationContext();
         this.assets = this.context.getAssets();
         this.sessionFile = new File(this.context.getFilesDir(), "vk_session.json");
+        this.cacheDir = new File(this.context.getFilesDir(), "audio_cache");
+        if (!this.cacheDir.exists()) this.cacheDir.mkdirs();
+        this.cacheIndexFile = new File(this.cacheDir, "index.json");
     }
 
     public synchronized void start() {
@@ -254,6 +265,32 @@ public class LocalServer {
                 streamLocalAudio(out, idStr, rangeHeader);
                 return;
             }
+            if (path.equals("/api/cache/list")) {
+                sendJson(out, handleCacheList());
+                return;
+            }
+            if (path.equals("/api/cache/save")) {
+                sendJson(out, handleCacheSave(body));
+                return;
+            }
+            if (path.equals("/api/cache/delete")) {
+                sendJson(out, handleCacheDelete(body));
+                return;
+            }
+            if (path.equals("/api/cache/clear")) {
+                sendJson(out, handleCacheClear());
+                return;
+            }
+            if (path.equals("/api/cache_file")) {
+                Map<String, String> q = parseQuery(query);
+                String key = q.containsKey("key") ? q.get("key") : "";
+                streamCachedAudio(out, key, rangeHeader);
+                return;
+            }
+            if (path.equals("/api/download_mp3")) {
+                sendJson(out, handleDownloadMp3(body));
+                return;
+            }
             if (path.startsWith("/api/")) {
                 sendJson(out, "{\"status\":\"ok\"}");
                 return;
@@ -399,6 +436,380 @@ public class LocalServer {
         } catch (Exception e) {
             sendResponse(out, 500, "text/plain", "Read error".getBytes(StandardCharsets.UTF_8), false);
         }
+    }
+
+    private String sanitizeCacheKey(String raw) {
+        if (raw == null) return "";
+        String s = raw.replaceAll("[^a-zA-Z0-9_-]", "_");
+        if (s.length() > 80) s = s.substring(0, 80);
+        return s;
+    }
+
+    private String sanitizeMp3Name(String artist, String title) {
+        String a = artist != null ? artist.trim() : "";
+        String t = title != null ? title.trim() : "";
+        String base;
+        if (!a.isEmpty() && !t.isEmpty()) base = a + " - " + t;
+        else if (!t.isEmpty()) base = t;
+        else if (!a.isEmpty()) base = a;
+        else base = "MexPlayer_track";
+        base = base.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", "_").trim();
+        while (base.startsWith(".")) base = base.substring(1).trim();
+        if (base.length() > 120) base = base.substring(0, 120).trim();
+        if (base.isEmpty()) base = "MexPlayer_track";
+        if (!base.toLowerCase().endsWith(".mp3")) base = base + ".mp3";
+        return base;
+    }
+
+    private JSONArray loadCacheIndexLocked() {
+        if (!cacheIndexFile.exists()) return new JSONArray();
+        try (FileInputStream fis = new FileInputStream(cacheIndexFile)) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = fis.read(buf)) > 0) baos.write(buf, 0, n);
+            return new JSONArray(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    private void saveCacheIndexLocked(JSONArray arr) {
+        try {
+            if (!cacheDir.exists()) cacheDir.mkdirs();
+            File tmp = new File(cacheDir, "index.json.tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (cacheIndexFile.exists()) cacheIndexFile.delete();
+            tmp.renameTo(cacheIndexFile);
+        } catch (Exception ignored) {}
+    }
+
+    private long downloadUrlToFile(String urlStr, File destFile) throws IOException {
+        String current = urlStr;
+        for (int hops = 0; hops < 6; hops++) {
+            URL u = new URL(current);
+            HttpURLConnection conn = (HttpURLConnection) u.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(45000);
+            conn.setRequestProperty("User-Agent", VK_UAS[0]);
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) throw new IOException("Empty redirect");
+                current = new URL(u, loc).toString();
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                conn.disconnect();
+                throw new IOException("HTTP " + code);
+            }
+            long total = 0;
+            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(destFile)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                    total += n;
+                }
+            } finally {
+                conn.disconnect();
+            }
+            return total;
+        }
+        throw new IOException("Too many redirects");
+    }
+
+    private String handleCacheList() {
+        JSONObject res = new JSONObject();
+        JSONArray outTracks = new JSONArray();
+        long totalBytes = 0;
+        synchronized (cacheLock) {
+            JSONArray arr = loadCacheIndexLocked();
+            JSONArray cleaned = new JSONArray();
+            boolean changed = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                String key = sanitizeCacheKey(item.optString("cache_key", ""));
+                if (key.isEmpty()) continue;
+                File f = new File(cacheDir, key + ".mp3");
+                if (!f.exists() || f.length() < 1024) {
+                    changed = true;
+                    continue;
+                }
+                long sz = f.length();
+                totalBytes += sz;
+                try {
+                    item.put("size", sz);
+                    cleaned.put(item);
+                    JSONObject view = new JSONObject(item.toString());
+                    view.put("src", "http://127.0.0.1:" + PORT + "/api/cache_file?key=" + URLEncoder.encode(key, "UTF-8"));
+                    view.put("cached", true);
+                    outTracks.put(view);
+                } catch (Exception ignored) {}
+            }
+            if (changed) saveCacheIndexLocked(cleaned);
+        }
+        try {
+            res.put("ok", true);
+            res.put("tracks", outTracks);
+            res.put("count", outTracks.length());
+            res.put("total_bytes", totalBytes);
+        } catch (Exception ignored) {}
+        return res.toString();
+    }
+
+    private String handleCacheSave(String body) {
+        JSONObject res = new JSONObject();
+        try {
+            JSONObject req = new JSONObject(body);
+            String key = sanitizeCacheKey(req.optString("key", ""));
+            String url = req.optString("url", "").trim();
+            if (key.isEmpty() || (!url.startsWith("https://") && !url.startsWith("http://"))) {
+                res.put("ok", false);
+                res.put("error", "Неверная ссылка или ключ трека");
+                return res.toString();
+            }
+            if (!cacheDir.exists()) cacheDir.mkdirs();
+            File target = new File(cacheDir, key + ".mp3");
+            long size;
+            if (target.exists() && target.length() > 1024) {
+                size = target.length();
+            } else {
+                File tmp = new File(cacheDir, key + ".mp3.part");
+                size = downloadUrlToFile(url, tmp);
+                if (size < 1024) {
+                    tmp.delete();
+                    res.put("ok", false);
+                    res.put("error", "Пустой аудиофайл");
+                    return res.toString();
+                }
+                if (target.exists()) target.delete();
+                if (!tmp.renameTo(target)) {
+                    try (FileInputStream fis = new FileInputStream(tmp); FileOutputStream fos = new FileOutputStream(target)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                    }
+                    tmp.delete();
+                }
+            }
+            synchronized (cacheLock) {
+                JSONArray arr = loadCacheIndexLocked();
+                JSONArray updated = new JSONArray();
+                JSONObject entry = new JSONObject();
+                entry.put("cache_key", key);
+                entry.put("id", req.opt("id") != null ? req.opt("id") : key);
+                entry.put("owner_id", req.opt("owner_id") != null ? req.opt("owner_id") : 0);
+                entry.put("title", req.optString("title", "Без названия"));
+                entry.put("artist", req.optString("artist", "Неизвестный"));
+                entry.put("album", req.optString("album", "VK Музыка (Кэш)"));
+                entry.put("duration", req.optInt("duration", 0));
+                entry.put("cover", req.optString("cover", ""));
+                entry.put("size", size);
+                entry.put("cached_at", System.currentTimeMillis());
+                updated.put(entry);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject existing = arr.optJSONObject(i);
+                    if (existing != null && !key.equals(existing.optString("cache_key", ""))) {
+                        updated.put(existing);
+                    }
+                }
+                saveCacheIndexLocked(updated);
+            }
+            res.put("ok", true);
+            res.put("key", key);
+            res.put("size", size);
+            res.put("src", "http://127.0.0.1:" + PORT + "/api/cache_file?key=" + URLEncoder.encode(key, "UTF-8"));
+        } catch (Exception e) {
+            try {
+                res.put("ok", false);
+                res.put("error", e.getMessage() != null ? e.getMessage() : "Ошибка кэширования");
+            } catch (Exception ignored) {}
+        }
+        return res.toString();
+    }
+
+    private String handleCacheDelete(String body) {
+        JSONObject res = new JSONObject();
+        try {
+            JSONObject req = new JSONObject(body);
+            String key = sanitizeCacheKey(req.optString("key", ""));
+            synchronized (cacheLock) {
+                File f = new File(cacheDir, key + ".mp3");
+                if (f.exists()) f.delete();
+                JSONArray arr = loadCacheIndexLocked();
+                JSONArray updated = new JSONArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item != null && !key.equals(item.optString("cache_key", ""))) {
+                        updated.put(item);
+                    }
+                }
+                saveCacheIndexLocked(updated);
+            }
+            res.put("ok", true);
+        } catch (Exception e) {
+            try { res.put("ok", false); } catch (Exception ignored) {}
+        }
+        return res.toString();
+    }
+
+    private String handleCacheClear() {
+        JSONObject res = new JSONObject();
+        synchronized (cacheLock) {
+            File[] files = cacheDir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.isFile()) f.delete();
+                }
+            }
+            saveCacheIndexLocked(new JSONArray());
+        }
+        try { res.put("ok", true); } catch (Exception ignored) {}
+        return res.toString();
+    }
+
+    private void streamCachedAudio(OutputStream out, String rawKey, String rangeHeader) throws IOException {
+        String key = sanitizeCacheKey(rawKey);
+        if (key.isEmpty()) {
+            sendResponse(out, 404, "text/plain", "Bad key".getBytes(StandardCharsets.UTF_8), false);
+            return;
+        }
+        File f = new File(cacheDir, key + ".mp3");
+        if (!f.exists() || !f.isFile()) {
+            sendResponse(out, 404, "text/plain", "Not cached".getBytes(StandardCharsets.UTF_8), false);
+            return;
+        }
+        long total = f.length();
+        long start = 0;
+        long end = total - 1;
+        boolean partial = false;
+        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            partial = true;
+            String spec = rangeHeader.substring(6).trim();
+            String[] rp = spec.split("-");
+            try { if (rp.length > 0 && !rp[0].isEmpty()) start = Long.parseLong(rp[0]); } catch (Exception ignored) {}
+            try { if (rp.length > 1 && !rp[1].isEmpty()) end = Long.parseLong(rp[1]); } catch (Exception ignored) {}
+            if (start < 0) start = 0;
+            if (end >= total) end = total - 1;
+            if (start > end) start = 0;
+        }
+        long len = end - start + 1;
+        String header;
+        if (partial) {
+            header = "HTTP/1.1 206 Partial Content\r\n"
+                + "Content-Type: audio/mpeg\r\n"
+                + "Accept-Ranges: bytes\r\n"
+                + "Content-Range: bytes " + start + "-" + end + "/" + total + "\r\n"
+                + "Content-Length: " + len + "\r\n"
+                + "Access-Control-Allow-Origin: *\r\n"
+                + "Connection: close\r\n\r\n";
+        } else {
+            header = "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: audio/mpeg\r\n"
+                + "Accept-Ranges: bytes\r\n"
+                + "Content-Length: " + len + "\r\n"
+                + "Access-Control-Allow-Origin: *\r\n"
+                + "Connection: close\r\n\r\n";
+        }
+        out.write(header.getBytes(StandardCharsets.UTF_8));
+        try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
+            raf.seek(start);
+            byte[] buf = new byte[16384];
+            long remaining = len;
+            while (remaining > 0) {
+                int toRead = (int) Math.min(buf.length, remaining);
+                int n = raf.read(buf, 0, toRead);
+                if (n <= 0) break;
+                out.write(buf, 0, n);
+                remaining -= n;
+            }
+        }
+        out.flush();
+    }
+
+    private String handleDownloadMp3(String body) {
+        JSONObject res = new JSONObject();
+        File tmp = null;
+        try {
+            JSONObject req = new JSONObject(body);
+            String url = req.optString("url", "").trim();
+            String artist = req.optString("artist", "");
+            String title = req.optString("title", "");
+            String key = sanitizeCacheKey(req.optString("key", ""));
+            String filename = sanitizeMp3Name(artist, title);
+
+            File sourceFile = null;
+            if (!key.isEmpty()) {
+                File cached = new File(cacheDir, key + ".mp3");
+                if (cached.exists() && cached.length() > 1024) {
+                    sourceFile = cached;
+                }
+            }
+            if (sourceFile == null) {
+                if (!url.startsWith("https://") && !url.startsWith("http://")) {
+                    res.put("ok", false);
+                    res.put("error", "Нет прямой ссылки для скачивания MP3");
+                    return res.toString();
+                }
+                tmp = new File(context.getCacheDir(), "dl_" + System.currentTimeMillis() + ".mp3");
+                long sz = downloadUrlToFile(url, tmp);
+                if (sz < 1024) {
+                    res.put("ok", false);
+                    res.put("error", "Не удалось скачать MP3");
+                    return res.toString();
+                }
+                sourceFile = tmp;
+            }
+
+            long savedBytes = sourceFile.length();
+            String savedPath;
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg");
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Mex Player");
+                Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) throw new IOException("MediaStore insert failed");
+                try (InputStream is = new FileInputStream(sourceFile);
+                     OutputStream os = context.getContentResolver().openOutputStream(uri)) {
+                    if (os == null) throw new IOException("Cannot open output stream");
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                }
+                savedPath = "Download/Mex Player/" + filename;
+            } else {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Mex Player");
+                if (!dir.exists()) dir.mkdirs();
+                File outFile = new File(dir, filename);
+                try (InputStream is = new FileInputStream(sourceFile);
+                     FileOutputStream fos = new FileOutputStream(outFile)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+                savedPath = outFile.getAbsolutePath();
+            }
+
+            res.put("ok", true);
+            res.put("filename", filename);
+            res.put("path", savedPath);
+            res.put("size", savedBytes);
+        } catch (Exception e) {
+            try {
+                res.put("ok", false);
+                res.put("error", e.getMessage() != null ? e.getMessage() : "Ошибка сохранения MP3");
+            } catch (Exception ignored) {}
+        } finally {
+            if (tmp != null && tmp.exists()) tmp.delete();
+        }
+        return res.toString();
     }
 
     private String readHttpRequest(InputStream in) throws IOException {

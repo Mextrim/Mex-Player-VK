@@ -310,6 +310,10 @@
               <i class="fa-solid fa-arrows-rotate"></i>
               Обновить аудиозаписи
             </button>
+            <button class="btn-ghost android-only" id="btnCacheAllVk" onclick="toggleCacheAllVk()" title="Сохранить треки VK в кэш для прослушивания без интернета">
+              <i class="fa-solid fa-cloud-arrow-down"></i>
+              В кэш (офлайн)
+            </button>
             <button class="btn-primary" onclick="openModal('authModal')">
               <i class="fa-brands fa-vk"></i>
               Подключить VK Музыку
@@ -332,7 +336,35 @@
               <i class="fa-solid fa-arrows-rotate"></i>
               Сканировать папку «Музыка»
             </button>
+            <button class="btn-ghost pc-only" onclick="openDownloadsFolder()" title="Открыть папку со скачанными MP3">
+              <i class="fa-solid fa-folder-open"></i>
+              Папка загрузок MP3
+            </button>
           </div>
+        </div>
+
+        <!-- Android Offline VK Audio Cache -->
+        <div class="offline-cache-card android-only" id="offlineCacheCard">
+          <div class="offline-cache-header">
+            <div style="display:flex;align-items:center;gap:12px">
+              <div class="settings-icon-badge" style="width:42px;height:42px;border-radius:12px;font-size:18px">
+                <i class="fa-solid fa-cloud-arrow-down"></i>
+              </div>
+              <div>
+                <div class="offline-cache-title">Офлайн кэш VK Музыки</div>
+                <div class="offline-cache-sub" id="offlineCacheStats">0 треков · 0 МБ — доступно без интернета</div>
+              </div>
+            </div>
+            <div class="offline-cache-actions">
+              <button class="btn-primary" id="btnPlayCache" onclick="playCachedTracks()" style="padding:8px 14px;font-size:12px">
+                <i class="fa-solid fa-play"></i> Слушать
+              </button>
+              <button class="btn-ghost" id="btnClearCache" onclick="clearAudioCache()" style="padding:8px 12px;font-size:12px" title="Очистить кэш">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </div>
+          </div>
+          <div class="track-table" id="cachedTrackList"></div>
         </div>
 
         <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
@@ -837,7 +869,7 @@
               <i class="fa-solid fa-cloud-arrow-down"></i>
             </div>
             <div style="flex:1">
-              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.5.0</span></h3>
+              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.6.0</span></h3>
               <p class="settings-card-desc" id="updateStatusText">Автоматическая проверка новых релизов на GitHub включена.</p>
             </div>
           </div>

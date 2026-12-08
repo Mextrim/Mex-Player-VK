@@ -470,6 +470,113 @@ fn install_windows_update(download_url: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn mp3_downloads_dir(app_dir: &Path) -> PathBuf {
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let music_dir = PathBuf::from(&profile).join("Music").join("Mex Player");
+        if fs::create_dir_all(&music_dir).is_ok() {
+            return music_dir;
+        }
+        let dl_dir = PathBuf::from(&profile).join("Downloads").join("Mex Player");
+        if fs::create_dir_all(&dl_dir).is_ok() {
+            return dl_dir;
+        }
+    }
+    let fallback = app_dir.join("downloads");
+    let _ = fs::create_dir_all(&fallback);
+    fallback
+}
+
+fn sanitize_mp3_filename(artist: &str, title: &str) -> String {
+    let a = artist.trim();
+    let t = title.trim();
+    let raw = match (a.is_empty(), t.is_empty()) {
+        (false, false) => format!("{} - {}", a, t),
+        (true, false) => t.to_string(),
+        (false, true) => a.to_string(),
+        (true, true) => "MexPlayer_track".to_string(),
+    };
+    let mut cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n' | '\t' => '_',
+            _ if c.is_control() => '_',
+            _ => c,
+        })
+        .collect();
+    cleaned = cleaned.trim().trim_matches('.').trim().to_string();
+    if cleaned.chars().count() > 120 {
+        cleaned = cleaned.chars().take(120).collect::<String>().trim().to_string();
+    }
+    if cleaned.is_empty() {
+        cleaned = "MexPlayer_track".to_string();
+    }
+    if !cleaned.to_lowercase().ends_with(".mp3") {
+        cleaned.push_str(".mp3");
+    }
+    cleaned
+}
+
+fn download_mp3_track(url: &str, artist: &str, title: &str, app_dir: &Path) -> serde_json::Value {
+    let u = url.trim();
+    if !u.starts_with("https://") && !u.starts_with("http://") {
+        return serde_json::json!({ "ok": false, "error": "Нет прямой ссылки для скачивания MP3" });
+    }
+    let dir = mp3_downloads_dir(app_dir);
+    let filename = sanitize_mp3_filename(artist, title);
+    let target = dir.join(&filename);
+    let part = dir.join(format!("{}.part", filename));
+
+    let status = hidden_command("curl.exe")
+        .args([
+            "-sS",
+            "-L",
+            "-f",
+            "--max-time",
+            "120",
+            "-A",
+            "Marusia/1.76.1 (Android 14; ru)",
+            "-o",
+            &part.to_string_lossy(),
+            u,
+        ])
+        .status();
+
+    match status {
+        Ok(st) if st.success() => {
+            let size = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+            if size < 1024 {
+                let _ = fs::remove_file(&part);
+                return serde_json::json!({ "ok": false, "error": "Скачанный файл пуст или повреждён" });
+            }
+            if target.exists() {
+                let _ = fs::remove_file(&target);
+            }
+            if let Err(e) = fs::rename(&part, &target) {
+                let _ = fs::copy(&part, &target);
+                let _ = fs::remove_file(&part);
+                if !target.exists() {
+                    return serde_json::json!({ "ok": false, "error": format!("Ошибка сохранения: {}", e) });
+                }
+            }
+            serde_json::json!({
+                "ok": true,
+                "filename": filename,
+                "path": target.to_string_lossy(),
+                "dir": dir.to_string_lossy(),
+                "size": size
+            })
+        }
+        Ok(st) => {
+            let _ = fs::remove_file(&part);
+            serde_json::json!({ "ok": false, "error": format!("Ошибка загрузки (код {})", st.code().unwrap_or(-1)) })
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&part);
+            serde_json::json!({ "ok": false, "error": format!("Не удалось запустить загрузчик: {}", e) })
+        }
+    }
+}
+
 fn send_http_response(stream: &mut std::net::TcpStream, content_type: &str, body: &[u8]) {
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store, no-cache, must-revalidate\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -900,6 +1007,22 @@ fn start_obs_server(deps: ObsServerDeps) {
                             ""
                         };
                         log_msg(&format!("[APP LOG] {}", body_str.trim()));
+                        send_json_ok(&mut stream);
+                    } else if path.starts_with("/api/download_mp3") && method == "POST" {
+                        let body_str = if let Some(idx) = request.find("\r\n\r\n") { &request[idx + 4..] } else { "" };
+                        let payload = if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_str.trim()) {
+                            let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                            let artist = val.get("artist").and_then(|v| v.as_str()).unwrap_or("");
+                            let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                            download_mp3_track(url, artist, title, &app_dir_clone)
+                        } else {
+                            serde_json::json!({ "ok": false, "error": "Некорректный запрос" })
+                        };
+                        let body = serde_json::to_string(&payload).unwrap_or_default();
+                        send_http_response(&mut stream, "application/json; charset=utf-8", body.as_bytes());
+                    } else if path.starts_with("/api/open_downloads_dir") {
+                        let dir = mp3_downloads_dir(&app_dir_clone);
+                        let _ = hidden_command("explorer.exe").arg(&dir).spawn();
                         send_json_ok(&mut stream);
                     } else if path.starts_with("/api/open_folder") {
                         let _ = hidden_command("explorer.exe").arg(&app_dir_clone).spawn();
@@ -1580,9 +1703,7 @@ fn main() {
                         }
                     }
                     "save_track" => {
-                        if let Some(u) = msg.url {
-                            let _ = p.send_event(UserEvent::OpenUrl(u));
-                        }
+                        // Handled via /api/download_mp3
                     }
                     _ => {}
                 }

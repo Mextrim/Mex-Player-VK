@@ -129,6 +129,7 @@ public class MainActivity extends Activity {
                 DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
                 req.setTitle(safeName);
                 req.setDescription("Mex Player");
+                req.setMimeType("audio/mpeg");
                 req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                 req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName);
                 dm.enqueue(req);

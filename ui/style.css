@@ -4214,3 +4214,68 @@ body {
 [data-theme="light"] .rq-item.active {
   color: var(--accent);
 }
+
+/* ==========================================================================
+   ANDROID OFFLINE CACHE & MP3 DOWNLOAD UI
+   ========================================================================== */
+.android-only {
+  display: none !important;
+}
+body.android-app .android-only {
+  display: inline-flex !important;
+}
+body.android-app .offline-cache-card.android-only {
+  display: block !important;
+}
+body.android-app .pc-only {
+  display: none !important;
+}
+
+.offline-cache-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  padding: 14px;
+  margin-bottom: 16px;
+}
+
+.offline-cache-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.offline-cache-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.offline-cache-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.offline-cache-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.track-act-btn.btn-cache.cached,
+.track-act-btn.btn-dl.downloaded {
+  color: #10b981 !important;
+}
+
+.offline-pill {
+  display: inline-flex;
+  align-items: center;
+  color: #10b981;
+  font-size: 11px;
+  margin-left: 5px;
+  vertical-align: middle;
+}
