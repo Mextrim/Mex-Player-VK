@@ -5049,6 +5049,45 @@ function bindAndroidSwipeGestures() {
   attachHorizontalSwipe(document.getElementById('nowPlayingOverlay'), true);
 }
 
+// Keep AudioContext & HTML5 <audio> playing seamlessly when Android screen locks
+window.ensureBgAudioAlive = function() {
+  if (!isPlaying || !currentTrack) return;
+  try {
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    if (audio && audio.paused && audio.src) {
+      audio.play().catch(() => {});
+    }
+  } catch (_) {}
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && isPlaying) {
+    window.ensureBgAudioAlive();
+    setTimeout(window.ensureBgAudioAlive, 250);
+    setTimeout(window.ensureBgAudioAlive, 900);
+  }
+});
+
+// Background watchdog for Android lock-screen playback & track-end safety net
+setInterval(() => {
+  if (!isPlaying || !currentTrack) return;
+  if (audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  if ((window.MexAndroid || document.body.classList.contains('android-app'))
+      && !isCurrentTrackRadio() && audio && audio.duration && isFinite(audio.duration)
+      && audio.duration > 5 && audio.currentTime >= audio.duration - 0.3) {
+    if (repeatMode === 2) {
+      audio.currentTime = 0;
+      audio.play().catch(() => {});
+    } else if (repeatMode === 1 || isShuffle || currentIndex < currentPlaylist.length - 1) {
+      nextTrack();
+    }
+  }
+}, 2500);
+
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', initApp);
 } else {

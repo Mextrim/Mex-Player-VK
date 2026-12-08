@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private MediaCmdReceiver mediaReceiver;
     private UpdateDownloadReceiver updateReceiver;
     private NoisyReceiver noisyReceiver;
+    private ScreenOffReceiver screenOffReceiver;
     private AudioManager audioManager;
     private AudioFocusListener focusListener;
     private AudioFocusRequest focusRequest;
@@ -126,6 +127,15 @@ public class MainActivity extends Activity {
             registerReceiver(noisyReceiver, nf, Context.RECEIVER_NOT_EXPORTED);
         } else {
             registerReceiver(noisyReceiver, nf);
+        }
+
+        // Keep WebView & AudioContext alive immediately when screen locks
+        screenOffReceiver = new ScreenOffReceiver(this);
+        IntentFilter sf = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenOffReceiver, sf, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(screenOffReceiver, sf);
         }
 
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -398,6 +408,22 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        keepWebViewAliveInBackground();
+    }
+
+    void keepWebViewAliveInBackground() {
+        if (webView != null && isAudioPlaying) {
+            try {
+                webView.onResume();
+                webView.resumeTimers();
+                webView.evaluateJavascript("if (typeof window.ensureBgAudioAlive === 'function') window.ensureBgAudioAlive();", null);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         if (mediaReceiver != null) {
             try { unregisterReceiver(mediaReceiver); } catch (Exception ignored) {}
@@ -410,6 +436,10 @@ public class MainActivity extends Activity {
         if (noisyReceiver != null) {
             try { unregisterReceiver(noisyReceiver); } catch (Exception ignored) {}
             noisyReceiver = null;
+        }
+        if (screenOffReceiver != null) {
+            try { unregisterReceiver(screenOffReceiver); } catch (Exception ignored) {}
+            screenOffReceiver = null;
         }
         setShakeEnabledInternal(false);
         abandonAudioFocusInternal();
@@ -644,6 +674,25 @@ public class MainActivity extends Activity {
                 super.onWindowVisibilityChanged(visibility);
             }
         }
+        @Override
+        protected void onVisibilityChanged(View changedView, int visibility) {
+            if (visibility != View.VISIBLE && host != null && host.isAudioPlaying) {
+                super.onVisibilityChanged(changedView, View.VISIBLE);
+            } else {
+                super.onVisibilityChanged(changedView, visibility);
+            }
+        }
+    }
+
+    private static class ScreenOffReceiver extends BroadcastReceiver {
+        private final MainActivity act;
+        ScreenOffReceiver(MainActivity act) { this.act = act; }
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent != null && Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                act.keepWebViewAliveInBackground();
+            }
+        }
     }
 
     void requestAudioFocusInternal() {
@@ -848,6 +897,14 @@ public class MainActivity extends Activity {
         private final MainActivity act;
         BatterySettingsRunnable(MainActivity act) { this.act = act; }
         @Override public void run() {
+            try {
+                if (Build.VERSION.SDK_INT >= 23) {
+                    Intent direct = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + act.getPackageName()));
+                    direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    act.startActivity(direct);
+                    return;
+                }
+            } catch (Exception ignored) {}
             try {
                 Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
