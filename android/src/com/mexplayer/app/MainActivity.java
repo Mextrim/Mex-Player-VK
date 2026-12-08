@@ -16,8 +16,6 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.audiofx.Equalizer;
 import android.net.Uri;
@@ -62,14 +60,10 @@ public class MainActivity extends Activity {
     volatile boolean isAudioPlaying = false;
     volatile boolean shakeToSkipEnabled = false;
     volatile boolean hapticEnabled = true;
-    volatile boolean pausedByFocusLoss = false;
     private MediaCmdReceiver mediaReceiver;
     private UpdateDownloadReceiver updateReceiver;
     private NoisyReceiver noisyReceiver;
     private ScreenOffReceiver screenOffReceiver;
-    private AudioManager audioManager;
-    private AudioFocusListener focusListener;
-    private AudioFocusRequest focusRequest;
     private SensorManager sensorManager;
     private ShakeListener shakeListener;
     private Equalizer nativeEqualizer;
@@ -148,8 +142,6 @@ public class MainActivity extends Activity {
             registerReceiver(screenOffReceiver, sf);
         }
 
-        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        focusListener = new AudioFocusListener(this);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         shakeListener = new ShakeListener(this);
     }
@@ -456,7 +448,6 @@ public class MainActivity extends Activity {
             screenOffReceiver = null;
         }
         setShakeEnabledInternal(false);
-        abandonAudioFocusInternal();
         if (nativeEqualizer != null) {
             try { nativeEqualizer.release(); } catch (Exception ignored) {}
             nativeEqualizer = null;
@@ -650,11 +641,6 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void updatePlaybackFull(String title, String artist, boolean playing, boolean isRadio, String cover, long durationSec) {
             activity.isAudioPlaying = playing;
-            if (playing) {
-                activity.requestAudioFocusInternal();
-            } else {
-                activity.abandonAudioFocusInternal();
-            }
             Intent svc = new Intent(activity, AudioService.class);
             svc.putExtra(AudioService.EXTRA_TITLE, title);
             svc.putExtra(AudioService.EXTRA_ARTIST, artist);
@@ -745,39 +731,6 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    void requestAudioFocusInternal() {
-        if (audioManager == null || focusListener == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= 26) {
-                if (focusRequest == null) {
-                    AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build();
-                    focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(attrs)
-                        .setAcceptsDelayedFocusGain(true)
-                        .setOnAudioFocusChangeListener(focusListener)
-                        .build();
-                }
-                audioManager.requestAudioFocus(focusRequest);
-            } else {
-                audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-            }
-        } catch (Exception ignored) {}
-    }
-
-    void abandonAudioFocusInternal() {
-        if (audioManager == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
-                audioManager.abandonAudioFocusRequest(focusRequest);
-            } else if (focusListener != null) {
-                audioManager.abandonAudioFocus(focusListener);
-            }
-        } catch (Exception ignored) {}
-    }
-
     void setShakeEnabledInternal(boolean enabled) {
         shakeToSkipEnabled = enabled;
         if (sensorManager == null || shakeListener == null) return;
@@ -820,59 +773,6 @@ public class MainActivity extends Activity {
         public void onReceive(Context context, Intent intent) {
             if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
                 act.pauseWebViewAudio("Наушники отключены — пауза");
-            }
-        }
-    }
-
-    private static class AudioFocusListener implements AudioManager.OnAudioFocusChangeListener {
-        private final MainActivity act;
-        AudioFocusListener(MainActivity act) { this.act = act; }
-        @Override
-        public void onAudioFocusChange(int focusChange) {
-            if (act.webView == null) return;
-            if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                if (act.isAudioPlaying) {
-                    act.pausedByFocusLoss = (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
-                    act.runOnUiThread(new FocusPauseRunnable(act));
-                }
-            } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                act.runOnUiThread(new DuckRunnable(act, true));
-            } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-                act.runOnUiThread(new DuckRunnable(act, false));
-                if (act.pausedByFocusLoss) {
-                    act.pausedByFocusLoss = false;
-                    act.runOnUiThread(new FocusResumeRunnable(act));
-                }
-            }
-        }
-    }
-
-    private static class FocusPauseRunnable implements Runnable {
-        private final MainActivity act;
-        FocusPauseRunnable(MainActivity act) { this.act = act; }
-        @Override public void run() { act.pauseWebViewAudio(null); }
-    }
-
-    private static class FocusResumeRunnable implements Runnable {
-        private final MainActivity act;
-        FocusResumeRunnable(MainActivity act) { this.act = act; }
-        @Override public void run() {
-            if (act.webView != null) {
-                act.webView.evaluateJavascript("if (typeof audio !== 'undefined' && audio && audio.paused && typeof togglePlay === 'function') { togglePlay(); }", null);
-            }
-        }
-    }
-
-    private static class DuckRunnable implements Runnable {
-        private final MainActivity act;
-        private final boolean duck;
-        DuckRunnable(MainActivity act, boolean duck) { this.act = act; this.duck = duck; }
-        @Override public void run() {
-            if (act.webView != null) {
-                String js = duck
-                    ? "if (typeof audio !== 'undefined' && audio) { audio.volume = Math.min(audio.volume, 0.25); }"
-                    : "if (typeof audio !== 'undefined' && audio && typeof volume !== 'undefined') { audio.volume = isMuted ? 0 : volume; }";
-                act.webView.evaluateJavascript(js, null);
             }
         }
     }
