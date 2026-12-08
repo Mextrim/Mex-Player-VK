@@ -1202,7 +1202,11 @@ function playTrack(track, playlist = null) {
   if (!track) return;
   if (playlist) {
     currentPlaylist = playlist;
-    currentIndex = playlist.findIndex(t => t.id === track.id || t.title === track.title);
+    const exactIdx = playlist.findIndex(t => t === track);
+    currentIndex = exactIdx >= 0
+      ? exactIdx
+      : playlist.findIndex(t => (track.id && t.id === track.id && t.owner_id === track.owner_id) || (t.title === track.title && t.artist === track.artist));
+    if (currentIndex < 0) currentIndex = 0;
   }
 
   const isRadio = !!(track.isRadio || !track.duration);
@@ -1353,14 +1357,21 @@ function playTrack(track, playlist = null) {
       ensureHlsJs().then(startHls);
     }
   } else {
+    const hadHls = !!window.currentHls;
     if (window.currentHls) {
-      window.currentHls.destroy();
+      try { window.currentHls.detachMedia(); } catch (_) {}
+      try { window.currentHls.destroy(); } catch (_) {}
       window.currentHls = null;
     }
     const proxiedSrc = toEqPlayableSrc(effectiveSrc);
-    if (audio.src !== proxiedSrc || isRadio) {
+    if (hadHls || audio.src !== proxiedSrc || isRadio) {
+      audio.pause();
+      if (hadHls) {
+        audio.removeAttribute('src');
+        audio.load();
+      }
       audio.src = proxiedSrc;
-      if (isRadio) audio.load();
+      audio.load();
     }
     beginAudioPlay();
   }
@@ -3908,7 +3919,10 @@ function renderVkPlaylistsShelf() {
       <div class="vk-pl-title" title="${escapeHtml(pl.title)}">${escapeHtml(pl.title)}</div>
       <div class="vk-pl-sub" title="${escapeHtml(subText)}">${escapeHtml(subText)}</div>
     `;
-    card.addEventListener('click', () => openVkPlaylist(pl));
+    card.addEventListener('click', (e) => {
+      const clickedPlay = !!e.target.closest('.vk-pl-play');
+      openVkPlaylist(pl, clickedPlay);
+    });
     frag.appendChild(card);
   });
   row.appendChild(frag);
@@ -3952,8 +3966,11 @@ function bindVkPlaylistsScroll() {
   }, { passive: false });
 }
 
-async function openVkPlaylist(pl) {
+let vkPlaylistReqSeq = 0;
+
+async function openVkPlaylist(pl, autoPlay = false) {
   if (!pl) return;
+  const reqSeq = ++vkPlaylistReqSeq;
   activeVkPlaylist = pl;
   renderVkPlaylistsShelf();
 
@@ -3973,6 +3990,7 @@ async function openVkPlaylist(pl) {
   if (vkPlaylistTracksCache[cacheKey]) {
     activeVkPlaylistTracks = vkPlaylistTracksCache[cacheKey];
     renderTrackList(activeVkPlaylistTracks, 'myMusicTrackList');
+    if (autoPlay) playActiveVkPlaylist(false);
     return;
   }
 
@@ -3983,14 +4001,26 @@ async function openVkPlaylist(pl) {
     const url = `http://127.0.0.1:37456/api/vk_playlist_tracks?owner_id=${encodeURIComponent(pl.owner_id)}&album_id=${encodeURIComponent(pl.id)}&access_key=${encodeURIComponent(pl.access_key || '')}`;
     const resp = await fetch(url);
     const data = await resp.json();
+    if (reqSeq !== vkPlaylistReqSeq) return;
     const mapped = (data && Array.isArray(data.tracks))
-      ? data.tracks.map((t, idx) => mapVkApiTrack(t, idx))
+      ? data.tracks.map((t, idx) => {
+          const mt = mapVkApiTrack(t, idx);
+          if (!mt.album || mt.album.toLowerCase() === 'unnamed' || mt.album === 'VK Музыка') {
+            mt.album = pl.title || 'Альбом VK';
+          }
+          if ((!mt.cover || mt.cover.startsWith('data:image/svg+xml')) && pl.cover) {
+            mt.cover = pl.cover;
+          }
+          return mt;
+        })
       : [];
     vkPlaylistTracksCache[cacheKey] = mapped;
     activeVkPlaylistTracks = mapped;
     if (sub) sub.textContent = `${pl.artist ? pl.artist + ' · ' : ''}${mapped.length} треков`;
     renderTrackList(mapped, 'myMusicTrackList');
+    if (autoPlay) playActiveVkPlaylist(false);
   } catch (e) {
+    if (reqSeq !== vkPlaylistReqSeq) return;
     if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-muted)">Не удалось загрузить треки альбома</div>';
   }
 }
