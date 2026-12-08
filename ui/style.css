@@ -1448,7 +1448,7 @@ body {
 .playback-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
   height: 22px;
 }
@@ -1458,7 +1458,7 @@ body {
   font-weight: 600;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
-  min-width: 58px;
+  min-width: 36px;
   width: auto;
   text-align: center;
   white-space: nowrap;
@@ -1593,9 +1593,10 @@ body {
 
 .vol-slider {
   -webkit-appearance: none;
+  appearance: none;
   width: 100%;
-  height: 4px;
-  background: rgba(255, 255, 255, 0.12);
+  height: 5px;
+  background: linear-gradient(90deg, var(--accent) var(--vol-pct, 80%), rgba(255, 255, 255, 0.16) var(--vol-pct, 80%));
   border-radius: var(--radius-full);
   outline: none;
   cursor: pointer;
@@ -1603,11 +1604,33 @@ body {
 
 .vol-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 10px;
-  height: 10px;
+  appearance: none;
+  width: 13px;
+  height: 13px;
   border-radius: var(--radius-full);
   background: #fff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
   cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.vol-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+
+[data-theme="light"] .vol-slider {
+  background: linear-gradient(90deg, var(--accent) var(--vol-pct, 80%), rgba(15, 23, 42, 0.16) var(--vol-pct, 80%));
+}
+
+[data-theme="light"] .seekbar-bg {
+  background: rgba(15, 23, 42, 0.14);
+}
+
+[data-theme="light"] .seekbar-thumb {
+  background: #fff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.28);
 }
 
 /* Visualizer Overlay */
@@ -3400,16 +3423,16 @@ body.no-animations *::after {
   top: var(--titlebar-height);
   left: 0;
   right: 0;
-  bottom: var(--player-height);
-  background: var(--bg-main);
-  z-index: 950;
+  bottom: 0;
+  background: #090b14;
+  z-index: 965;
   display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
   pointer-events: none;
   transform: translateY(20px);
-  transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.25s cubic-bezier(0.22, 1, 0.36, 1), transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
   overflow: hidden;
 }
 
@@ -3521,6 +3544,53 @@ body.no-animations *::after {
   display: flex;
   align-items: center;
   gap: 16px;
+  margin-top: 12px;
+}
+
+.now-playing-overlay .np-controls .ctrl-btn:not(.ctrl-btn-play) {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.92) !important;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.now-playing-overlay .np-controls .ctrl-btn:not(.ctrl-btn-play):hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff !important;
+  transform: scale(1.06);
+}
+
+.now-playing-overlay .np-controls .ctrl-btn.active {
+  color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 20%, rgba(255, 255, 255, 0.08));
+  border-color: var(--border-active);
+}
+
+.now-playing-overlay .time-label {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+
+.now-playing-overlay .seekbar-bg {
+  background: rgba(255, 255, 255, 0.22) !important;
+}
+
+.now-playing-overlay .seekbar-thumb {
+  background: #fff !important;
+  border: none !important;
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.55) !important;
+}
+
+.now-playing-overlay .np-badge {
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.18);
 }
 
 .np-play-btn {

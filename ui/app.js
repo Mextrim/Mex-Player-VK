@@ -1589,7 +1589,10 @@ function toggleMute() {
 
 function updateVolumeUI() {
   const currentVol = isMuted ? 0 : Math.round(volume * 100);
-  volSlider.value = currentVol;
+  if (volSlider) {
+    volSlider.value = currentVol;
+    volSlider.style.setProperty('--vol-pct', `${currentVol}%`);
+  }
   if (volIcon) {
     if (isMuted || volume === 0) {
       volIcon.className = "fa-solid fa-volume-xmark";
