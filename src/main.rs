@@ -1106,6 +1106,112 @@ fn start_obs_server(deps: ObsServerDeps) {
                             }
                         }
                         send_json_ok(&mut stream);
+                    } else if path.starts_with("/api/vk_playlists") {
+                        let session = load_vk_session(&app_dir_clone);
+                        if !session.connected || session.token.trim().is_empty() {
+                            let body = br#"{"ok":false,"error":"auth_required","playlists":[]}"#;
+                            send_http_response(&mut stream, "application/json; charset=utf-8", body);
+                        } else {
+                            let mut uid = session.user_id.clone().unwrap_or_default();
+                            if uid.is_empty() {
+                                if let Some(u_val) = vk_api_call("users.get", &[], &session.token) {
+                                    if let Some(id_num) = u_val.get("response").and_then(|r| r.as_array()).and_then(|a| a.first()).and_then(|u| u.get("id")).and_then(|v| v.as_i64()) {
+                                        uid = id_num.to_string();
+                                    }
+                                }
+                            }
+                            let mut params: Vec<(&str, &str)> = vec![("count", "50"), ("extended", "1")];
+                            if !uid.is_empty() {
+                                params.push(("owner_id", &uid));
+                            }
+                            let mut playlists_out: Vec<serde_json::Value> = Vec::new();
+                            if let Some(val) = vk_api_call("audio.getPlaylists", &params, &session.token) {
+                                if let Some(items) = val.get("response").and_then(|r| r.get("items")).and_then(|i| i.as_array()) {
+                                    for item in items {
+                                        let id = item.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                                        let owner_id = item.get("owner_id").and_then(|v| v.as_i64()).unwrap_or(0);
+                                        if id == 0 { continue; }
+                                        let access_key = item.get("access_key").and_then(|v| v.as_str()).unwrap_or("");
+                                        let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("Плейлист");
+                                        let count = item.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+                                        let year = item.get("year").and_then(|v| v.as_i64()).unwrap_or(0);
+                                        let is_album = item.get("type").and_then(|v| v.as_i64()).unwrap_or(0) == 1 || year > 0;
+                                        let artist = item.get("main_artists")
+                                            .and_then(|a| a.as_array())
+                                            .map(|arr| {
+                                                arr.iter()
+                                                    .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
+                                                    .collect::<Vec<&str>>()
+                                                    .join(", ")
+                                            })
+                                            .unwrap_or_default();
+                                        let cover = item.get("photo")
+                                            .and_then(|p| p.get("photo_300").or_else(|| p.get("photo_600")).or_else(|| p.get("photo_270")))
+                                            .and_then(|v| v.as_str())
+                                            .or_else(|| {
+                                                item.get("thumbs")
+                                                    .and_then(|t| t.as_array())
+                                                    .and_then(|a| a.first())
+                                                    .and_then(|p| p.get("photo_300").or_else(|| p.get("photo_600")).or_else(|| p.get("photo_270")))
+                                                    .and_then(|v| v.as_str())
+                                            })
+                                            .unwrap_or("");
+                                        playlists_out.push(serde_json::json!({
+                                            "id": id,
+                                            "owner_id": owner_id,
+                                            "access_key": access_key,
+                                            "title": title,
+                                            "artist": artist,
+                                            "count": count,
+                                            "year": year,
+                                            "is_album": is_album,
+                                            "cover": cover
+                                        }));
+                                    }
+                                }
+                            }
+                            let payload = serde_json::json!({
+                                "ok": true,
+                                "playlists": playlists_out
+                            });
+                            let body = serde_json::to_string(&payload).unwrap_or_default();
+                            send_http_response(&mut stream, "application/json; charset=utf-8", body.as_bytes());
+                        }
+                    } else if path.starts_with("/api/vk_playlist_tracks") {
+                        let session = load_vk_session(&app_dir_clone);
+                        if !session.connected || session.token.trim().is_empty() {
+                            let body = br#"{"ok":false,"error":"auth_required","tracks":[]}"#;
+                            send_http_response(&mut stream, "application/json; charset=utf-8", body);
+                        } else {
+                            let qs = path.split('?').nth(1).unwrap_or("");
+                            let mut oid = String::new();
+                            let mut aid = String::new();
+                            let mut akey = String::new();
+                            for kv in qs.split('&') {
+                                if let Some(v) = kv.strip_prefix("owner_id=") { oid = urlencoding_decode(v); }
+                                else if let Some(v) = kv.strip_prefix("album_id=") { aid = urlencoding_decode(v); }
+                                else if let Some(v) = kv.strip_prefix("access_key=") { akey = urlencoding_decode(v); }
+                            }
+                            let mut params: Vec<(&str, &str)> = vec![("count", "200")];
+                            if !oid.is_empty() { params.push(("owner_id", &oid)); }
+                            if !aid.is_empty() { params.push(("album_id", &aid)); }
+                            if !akey.is_empty() { params.push(("access_key", &akey)); }
+                            let tracks = if let Some(val) = vk_api_call("audio.get", &params, &session.token) {
+                                val.get("response")
+                                    .and_then(|r| r.get("items"))
+                                    .and_then(|i| i.as_array())
+                                    .map(|items| compact_vk_tracks(items))
+                                    .unwrap_or_default()
+                            } else {
+                                Vec::new()
+                            };
+                            let payload = serde_json::json!({
+                                "ok": true,
+                                "tracks": tracks
+                            });
+                            let body = serde_json::to_string(&payload).unwrap_or_default();
+                            send_http_response(&mut stream, "application/json; charset=utf-8", body.as_bytes());
+                        }
                     } else if path.starts_with("/api/vk_charts") {
                         let session = load_vk_session(&app_dir_clone);
                         if !session.connected || session.token.trim().is_empty() {

@@ -1418,12 +1418,32 @@ function togglePlay() {
   }
 }
 
+let consecutiveErrorSkips = 0;
+
+function isTrackPlayable(track) {
+  if (!track) return false;
+  if (track.isRadio) return !!track.src;
+  if (typeof isTrackCached === 'function' && isTrackCached(track)) return true;
+  return !!(track.src && String(track.src).trim().length > 4);
+}
+
 function nextTrack() {
   if (currentPlaylist.length === 0) return;
-  if (isShuffle) {
-    currentIndex = Math.floor(Math.random() * currentPlaylist.length);
-  } else {
-    currentIndex = (currentIndex + 1) % currentPlaylist.length;
+  const total = currentPlaylist.length;
+  for (let attempt = 0; attempt < total; attempt++) {
+    if (isShuffle) {
+      let nextIdx = Math.floor(Math.random() * total);
+      if (total > 1 && nextIdx === currentIndex) {
+        nextIdx = (currentIndex + 1 + Math.floor(Math.random() * (total - 1))) % total;
+      }
+      currentIndex = nextIdx;
+    } else {
+      currentIndex = (currentIndex + 1) % total;
+    }
+    if (isTrackPlayable(currentPlaylist[currentIndex])) {
+      playTrack(currentPlaylist[currentIndex]);
+      return;
+    }
   }
   playTrack(currentPlaylist[currentIndex]);
 }
@@ -1434,10 +1454,21 @@ function prevTrack() {
     audio.currentTime = 0;
     return;
   }
-  if (isShuffle) {
-    currentIndex = Math.floor(Math.random() * currentPlaylist.length);
-  } else {
-    currentIndex = (currentIndex - 1 + currentPlaylist.length) % currentPlaylist.length;
+  const total = currentPlaylist.length;
+  for (let attempt = 0; attempt < total; attempt++) {
+    if (isShuffle) {
+      let prevIdx = Math.floor(Math.random() * total);
+      if (total > 1 && prevIdx === currentIndex) {
+        prevIdx = (currentIndex - 1 + total) % total;
+      }
+      currentIndex = prevIdx;
+    } else {
+      currentIndex = (currentIndex - 1 + total) % total;
+    }
+    if (isTrackPlayable(currentPlaylist[currentIndex])) {
+      playTrack(currentPlaylist[currentIndex]);
+      return;
+    }
   }
   playTrack(currentPlaylist[currentIndex]);
 }
@@ -1604,27 +1635,76 @@ function updateVolumeUI() {
   }
 }
 
-function toggleShuffle() {
-  isShuffle = !isShuffle;
+function syncPlaybackModeUI() {
   document.getElementById('btnShuffle')?.classList.toggle('active', isShuffle);
   document.getElementById('btnNpShuffle')?.classList.toggle('active', isShuffle);
-}
+  const myShuf = document.getElementById('btnMyShuffle');
+  if (myShuf) myShuf.classList.toggle('active-mode', isShuffle);
 
-function toggleRepeat() {
-  repeatMode = (repeatMode + 1) % 3;
+  const myRep1 = document.getElementById('btnMyRepeatOne');
+  if (myRep1) {
+    myRep1.classList.toggle('active-mode', repeatMode === 2);
+    myRep1.innerHTML = repeatMode === 2
+      ? '<i class="fa-solid fa-repeat"></i> Повтор 1: ВКЛ'
+      : '<i class="fa-solid fa-repeat"></i> Повтор 1 трека';
+  }
+
   [document.getElementById('btnRepeat'), document.getElementById('btnNpRepeat')].forEach(btn => {
     if (!btn) return;
+    btn.classList.toggle('active', repeatMode > 0);
+    btn.classList.toggle('repeat-one', repeatMode === 2);
     if (repeatMode === 0) {
-      btn.classList.remove('active');
       btn.title = "Повтор выключен";
+      btn.innerHTML = '<i class="fa-solid fa-repeat"></i>';
     } else if (repeatMode === 1) {
-      btn.classList.add('active');
       btn.title = "Повторять все треки";
+      btn.innerHTML = '<i class="fa-solid fa-repeat"></i>';
     } else {
-      btn.classList.add('active');
       btn.title = "Повторять один трек";
+      btn.innerHTML = '<i class="fa-solid fa-repeat"></i><span class="repeat-one-badge">1</span>';
     }
   });
+}
+
+function toggleShuffle(silent = false) {
+  isShuffle = !isShuffle;
+  safeStorage.set('vkplayer_shuffle', isShuffle ? '1' : '0');
+  syncPlaybackModeUI();
+  if (!silent) {
+    showToast(isShuffle ? 'Случайный порядок включён' : 'Случайный порядок выключен', 'fa-solid fa-shuffle');
+  }
+}
+
+function toggleRepeat(silent = false) {
+  repeatMode = (repeatMode + 1) % 3;
+  safeStorage.set('vkplayer_repeat', String(repeatMode));
+  syncPlaybackModeUI();
+  if (!silent) {
+    const labels = ['Повтор выключен', 'Повтор всего плейлиста', 'Повтор одного трека'];
+    showToast(labels[repeatMode], 'fa-solid fa-repeat');
+  }
+}
+
+function toggleRepeatOneQuick() {
+  repeatMode = (repeatMode === 2) ? 0 : 2;
+  safeStorage.set('vkplayer_repeat', String(repeatMode));
+  syncPlaybackModeUI();
+  showToast(repeatMode === 2 ? 'Повтор одного трека включён' : 'Повтор одного трека выключен', 'fa-solid fa-repeat');
+}
+
+function playMyMusicShuffled() {
+  const list = (activeVkPlaylistTracks && activeVkPlaylistTracks.length > 0) ? activeVkPlaylistTracks : myMusicTracks;
+  const playable = list.filter(isTrackPlayable);
+  if (playable.length === 0) {
+    showToast('Нет доступных треков в Моей музыке VK', 'fa-solid fa-music');
+    return;
+  }
+  isShuffle = true;
+  safeStorage.set('vkplayer_shuffle', '1');
+  syncPlaybackModeUI();
+  const rnd = playable[Math.floor(Math.random() * playable.length)];
+  playTrack(rnd, list);
+  showToast('Включён случайный порядок VK Музыки', 'fa-solid fa-shuffle');
 }
 
 // Audio Event Listeners with backend logging
@@ -1716,6 +1796,7 @@ audio.addEventListener('waiting', () => {
 });
 
 audio.addEventListener('canplay', () => {
+  consecutiveErrorSkips = 0;
   ipcSend('log', { log: `[Audio Event] 'canplay' (stream ready to play)` });
 });
 
@@ -1737,6 +1818,13 @@ audio.addEventListener('error', () => {
     }, 400);
     return;
   }
+  if (currentTrack && !currentTrack.isRadio && currentPlaylist.length > 1 && consecutiveErrorSkips < 3) {
+    consecutiveErrorSkips++;
+    showToast(`Трек недоступен, включаем следующий...`, 'fa-solid fa-forward-step');
+    setTimeout(() => nextTrack(), 350);
+    return;
+  }
+  consecutiveErrorSkips = 0;
   isPlaying = false;
   updatePlayerUI();
   syncTrackState(false);
@@ -1745,6 +1833,8 @@ audio.addEventListener('error', () => {
   }
 });
 
+let lastTimeUiStr = '';
+let lastTimeUiPct = '';
 audio.addEventListener('timeupdate', () => {
   if (isCurrentTrackRadio()) {
     if (Date.now() - lastSyncTime > 2000) {
@@ -1757,18 +1847,23 @@ audio.addEventListener('timeupdate', () => {
   const dur = getEffectiveAudioDuration();
   if (dur > 0) {
     const ratio = Math.max(0, Math.min(100, (audio.currentTime / dur) * 100));
-    const pct = `${ratio}%`;
-    seekbarFill.style.width = pct;
-    seekbarThumb.style.left = pct;
+    const pct = `${ratio.toFixed(2)}%`;
     const tStr = formatTime(audio.currentTime);
-    currentTimeLabel.textContent = tStr;
-
-    const npFill = document.getElementById('npSeekbarFill');
-    const npThumb = document.getElementById('npSeekbarThumb');
-    const npCur = document.getElementById('npCurrentTime');
-    if (npFill) npFill.style.width = pct;
-    if (npThumb) npThumb.style.left = pct;
-    if (npCur) npCur.textContent = tStr;
+    if (pct !== lastTimeUiPct) {
+      lastTimeUiPct = pct;
+      seekbarFill.style.width = pct;
+      seekbarThumb.style.left = pct;
+      const npFill = document.getElementById('npSeekbarFill');
+      const npThumb = document.getElementById('npSeekbarThumb');
+      if (npFill) npFill.style.width = pct;
+      if (npThumb) npThumb.style.left = pct;
+    }
+    if (tStr !== lastTimeUiStr) {
+      lastTimeUiStr = tStr;
+      currentTimeLabel.textContent = tStr;
+      const npCur = document.getElementById('npCurrentTime');
+      if (npCur) npCur.textContent = tStr;
+    }
 
     if (Date.now() - lastSyncTime > 1000) {
       syncTrackState();
@@ -2192,11 +2287,12 @@ function renderTrackList(tracks, targetElementId) {
     return;
   }
 
-  const allowAddVk = targetElementId !== 'myMusicTrackList' && targetElementId !== 'localTrackList';
-  const frag = document.createDocumentFragment();
+  const allowAddVk = targetElementId !== 'myMusicTrackList' && targetElementId !== 'localTrackList' && targetElementId !== 'cachedTrackList';
   const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
+  const renderToken = (Number(container.dataset.renderToken || 0) + 1);
+  container.dataset.renderToken = String(renderToken);
 
-  tracks.forEach((track, index) => {
+  const buildRow = (track, index) => {
     const isPlayingCurrent = isTrackMatchingCurrent(track);
     const row = document.createElement('div');
     row.className = `track-row ${isPlayingCurrent ? 'playing' : ''}`;
@@ -2270,10 +2366,34 @@ function renderTrackList(tracks, targetElementId) {
         }
       }
     });
+    return row;
+  };
 
-    frag.appendChild(row);
-  });
-  container.appendChild(frag);
+  // Chunked progressive rendering: first 80 rows instantly, remaining on animation frames
+  const INITIAL_CHUNK = 80;
+  const BATCH_SIZE = 120;
+  const firstEnd = Math.min(tracks.length, INITIAL_CHUNK);
+  const firstFrag = document.createDocumentFragment();
+  for (let i = 0; i < firstEnd; i++) {
+    firstFrag.appendChild(buildRow(tracks[i], i));
+  }
+  container.appendChild(firstFrag);
+
+  if (tracks.length > firstEnd) {
+    let cursor = firstEnd;
+    const pump = () => {
+      if (container.dataset.renderToken !== String(renderToken)) return;
+      const end = Math.min(tracks.length, cursor + BATCH_SIZE);
+      const frag = document.createDocumentFragment();
+      for (let i = cursor; i < end; i++) {
+        frag.appendChild(buildRow(tracks[i], i));
+      }
+      container.appendChild(frag);
+      cursor = end;
+      if (cursor < tracks.length) requestAnimationFrame(pump);
+    };
+    requestAnimationFrame(pump);
+  }
 }
 
 function isTrackMatchingCurrent(track) {
@@ -3148,11 +3268,11 @@ async function loadCachedTracks(rerender = true) {
       if (cachedTracksList.length === 0) {
         listEl.innerHTML = '<div style="text-align:center;padding:14px 8px;color:var(--text-muted);font-size:12px">Нажмите иконку облака рядом с любым треком VK, чтобы слушать его без интернета</div>';
       } else {
-        renderTrackList('cachedTrackList', cachedTracksList, false);
+        renderTrackList(cachedTracksList, 'cachedTrackList');
       }
     }
-    if (rerender && typeof myMusicTracks !== 'undefined' && myMusicTracks.length > 0) {
-      renderTrackList('myMusicTrackList', myMusicTracks, false);
+    if (rerender && typeof myMusicTracks !== 'undefined' && myMusicTracks.length > 0 && !activeVkPlaylist) {
+      renderTrackList(myMusicTracks, 'myMusicTrackList');
     }
   } catch (err) {
     console.warn('loadCachedTracks error:', err);
@@ -3535,10 +3655,141 @@ function applySession(session) {
     renderTrackList(myMusicTracks, 'myMusicTrackList');
   }
 
-  // Refresh live VK charts when session connects
+  // Refresh live VK charts & albums/playlists when session connects
   if (session.connected && Object.keys(vkChartCache).length === 0) {
     loadVkCharts(currentChartKind);
   }
+  if (session.connected) {
+    loadVkPlaylists(false);
+  }
+}
+
+// --- VK Added Albums & Playlists ---
+let vkPlaylistsList = [];
+let vkPlaylistsLoaded = false;
+let activeVkPlaylist = null;
+let activeVkPlaylistTracks = [];
+const vkPlaylistTracksCache = {};
+
+async function loadVkPlaylists(force = false) {
+  if (vkPlaylistsLoaded && !force && vkPlaylistsList.length > 0) {
+    renderVkPlaylistsShelf();
+    return;
+  }
+  try {
+    const resp = await fetch('http://127.0.0.1:37456/api/vk_playlists');
+    const data = await resp.json();
+    if (!data || !data.ok) return;
+    vkPlaylistsList = Array.isArray(data.playlists) ? data.playlists : [];
+    vkPlaylistsLoaded = true;
+    renderVkPlaylistsShelf();
+  } catch (e) {
+    console.warn('loadVkPlaylists error:', e);
+  }
+}
+
+function renderVkPlaylistsShelf() {
+  const sec = document.getElementById('vkPlaylistsSection');
+  const row = document.getElementById('vkPlaylistsRow');
+  const cnt = document.getElementById('vkPlaylistsCount');
+  if (!sec || !row) return;
+  if (!vkPlaylistsList || vkPlaylistsList.length === 0) {
+    sec.style.display = 'none';
+    return;
+  }
+  sec.style.display = 'block';
+  if (cnt) cnt.textContent = String(vkPlaylistsList.length);
+  row.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  vkPlaylistsList.forEach(pl => {
+    const card = document.createElement('div');
+    const isActive = activeVkPlaylist && activeVkPlaylist.id === pl.id && activeVkPlaylist.owner_id === pl.owner_id;
+    card.className = `vk-pl-card ${isActive ? 'active' : ''}`;
+    const coverSrc = pl.cover || getFallbackCover(pl.title, pl.artist || 'VK Альбом');
+    const subParts = [];
+    if (pl.artist) subParts.push(pl.artist);
+    if (pl.year) subParts.push(String(pl.year));
+    if (pl.count) subParts.push(`${pl.count} тр.`);
+    const subText = subParts.join(' · ') || 'Плейлист VK';
+    card.innerHTML = `
+      <div class="vk-pl-cover-wrap">
+        <img src="${coverSrc}" alt="Album" loading="lazy" decoding="async" onerror="this.src=getFallbackCover('${escapeXml(pl.title)}', '${escapeXml(pl.artist || 'VK Альбом')}')">
+        <span class="vk-pl-type">${pl.is_album ? 'АЛЬБОМ' : 'ПЛЕЙЛИСТ'}</span>
+        <div class="vk-pl-play"><i class="fa-solid fa-play"></i></div>
+      </div>
+      <div class="vk-pl-title" title="${escapeHtml(pl.title)}">${escapeHtml(pl.title)}</div>
+      <div class="vk-pl-sub" title="${escapeHtml(subText)}">${escapeHtml(subText)}</div>
+    `;
+    card.addEventListener('click', () => openVkPlaylist(pl));
+    frag.appendChild(card);
+  });
+  row.appendChild(frag);
+}
+
+async function openVkPlaylist(pl) {
+  if (!pl) return;
+  activeVkPlaylist = pl;
+  renderVkPlaylistsShelf();
+
+  const bar = document.getElementById('vkAlbumDetailBar');
+  const cov = document.getElementById('vkAlbumCover');
+  const ttl = document.getElementById('vkAlbumTitle');
+  const sub = document.getElementById('vkAlbumSub');
+  const listEl = document.getElementById('myMusicTrackList');
+  if (bar) bar.style.display = 'flex';
+  if (cov) {
+    cov.src = pl.cover || getFallbackCover(pl.title, pl.artist || 'VK Альбом');
+  }
+  if (ttl) ttl.textContent = pl.title || 'Альбом';
+  if (sub) sub.textContent = `${pl.artist ? pl.artist + ' · ' : ''}${pl.count || 0} треков`;
+
+  const cacheKey = `${pl.owner_id}_${pl.id}`;
+  if (vkPlaylistTracksCache[cacheKey]) {
+    activeVkPlaylistTracks = vkPlaylistTracksCache[cacheKey];
+    renderTrackList(activeVkPlaylistTracks, 'myMusicTrackList');
+    return;
+  }
+
+  if (listEl) {
+    listEl.innerHTML = '<div style="text-align:center;padding:36px;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin" style="margin-right:8px"></i>Загружаем треки альбома...</div>';
+  }
+  try {
+    const url = `http://127.0.0.1:37456/api/vk_playlist_tracks?owner_id=${encodeURIComponent(pl.owner_id)}&album_id=${encodeURIComponent(pl.id)}&access_key=${encodeURIComponent(pl.access_key || '')}`;
+    const resp = await fetch(url);
+    const data = await resp.json();
+    const mapped = (data && Array.isArray(data.tracks))
+      ? data.tracks.map((t, idx) => mapVkApiTrack(t, idx))
+      : [];
+    vkPlaylistTracksCache[cacheKey] = mapped;
+    activeVkPlaylistTracks = mapped;
+    if (sub) sub.textContent = `${pl.artist ? pl.artist + ' · ' : ''}${mapped.length} треков`;
+    renderTrackList(mapped, 'myMusicTrackList');
+  } catch (e) {
+    if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-muted)">Не удалось загрузить треки альбома</div>';
+  }
+}
+
+function closeVkPlaylistView() {
+  activeVkPlaylist = null;
+  activeVkPlaylistTracks = [];
+  const bar = document.getElementById('vkAlbumDetailBar');
+  if (bar) bar.style.display = 'none';
+  renderVkPlaylistsShelf();
+  renderTrackList(myMusicTracks, 'myMusicTrackList');
+}
+
+function playActiveVkPlaylist(shuffled = false) {
+  const list = activeVkPlaylistTracks && activeVkPlaylistTracks.length > 0 ? activeVkPlaylistTracks : myMusicTracks;
+  const playable = list.filter(isTrackPlayable);
+  if (playable.length === 0) {
+    showToast('В альбоме нет доступных треков', 'fa-solid fa-music');
+    return;
+  }
+  isShuffle = !!shuffled;
+  safeStorage.set('vkplayer_shuffle', isShuffle ? '1' : '0');
+  syncPlaybackModeUI();
+  const first = shuffled ? playable[Math.floor(Math.random() * playable.length)] : playable[0];
+  playTrack(first, list);
 }
 
 function syncVkMusic() {
@@ -3547,10 +3798,11 @@ function syncVkMusic() {
     openModal('authModal');
     return;
   }
-  showToast("Запрашиваем аудиозаписи из VK...", "fa-solid fa-arrows-rotate");
+  showToast("Запрашиваем аудиозаписи и альбомы из VK...", "fa-solid fa-arrows-rotate");
   ipcSend('fetch_vk_tracks');
   fetch('http://127.0.0.1:37456/api/fetch_vk_tracks', { method: 'POST' }).then(() => {
     setTimeout(loadSavedSession, 2000);
+    setTimeout(() => loadVkPlaylists(true), 2200);
   }).catch(() => {});
 }
 
@@ -4162,6 +4414,9 @@ function initApp() {
   requestAnimationFrame(() => {
     setTimeout(() => {
       setupEqualizerUI();
+      isShuffle = safeStorage.get('vkplayer_shuffle') === '1';
+      repeatMode = parseInt(safeStorage.get('vkplayer_repeat') || '0', 10) || 0;
+      syncPlaybackModeUI();
       loadVkCharts('top100');
       loadSavedSession();
       loadCachedTracks(true);

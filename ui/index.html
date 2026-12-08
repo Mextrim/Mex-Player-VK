@@ -6,7 +6,7 @@
   <title>Mex Player</title>
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="stylesheet" href="fontawesome.min.css">
-  <link rel="stylesheet" href="style.css?v=1.6.3">
+  <link rel="stylesheet" href="style.css?v=1.7.0">
 </head>
 <body>
 
@@ -32,7 +32,7 @@
           </svg>
         </div>
         <span class="brand-name">Mex Player</span>
-        <span class="badge-brand" id="titlebarVersionBadge">v1.6.3</span>
+        <span class="badge-brand" id="titlebarVersionBadge">v1.7.0</span>
       </div>
     </div>
 
@@ -306,24 +306,64 @@
         <div class="section-header">
           <h2 class="section-title"><span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-solid fa-music"></i></span> Моя медиатека</h2>
           <div class="section-actions">
-            <button class="btn-ghost" onclick="syncVkMusic()" title="Запросить аудиозаписи из VK заново">
+            <button class="btn-primary" id="btnMyShuffle" onclick="playMyMusicShuffled()" title="Слушать Мою музыку VK в случайном порядке">
+              <i class="fa-solid fa-shuffle"></i>
+              Перемешать
+            </button>
+            <button class="btn-ghost" id="btnMyRepeatOne" onclick="toggleRepeatOneQuick()" title="Повторять текущий трек по кругу">
+              <i class="fa-solid fa-repeat"></i>
+              Повтор 1 трека
+            </button>
+            <button class="btn-ghost" onclick="syncVkMusic()" title="Запросить аудиозаписи и альбомы из VK заново">
               <i class="fa-solid fa-arrows-rotate"></i>
-              Обновить аудиозаписи
+              Обновить
             </button>
             <button class="btn-ghost android-only" id="btnCacheAllVk" onclick="toggleCacheAllVk()" title="Сохранить треки VK в кэш для прослушивания без интернета">
               <i class="fa-solid fa-cloud-arrow-down"></i>
               В кэш (офлайн)
             </button>
-            <button class="btn-primary" onclick="openModal('authModal')">
+            <button class="btn-ghost" onclick="openModal('authModal')" title="Подключить или сменить аккаунт VK">
               <i class="fa-brands fa-vk"></i>
-              Подключить VK Музыку
+              VK ID
             </button>
             <button class="btn-ghost" onclick="openModal('addTrackModal')" title="Добавить файл вручную">
               <i class="fa-solid fa-plus"></i>
-              Добавить трек
+              Добавить
             </button>
           </div>
         </div>
+
+        <!-- VK Added Albums & Playlists Shelf -->
+        <div class="vk-playlists-section" id="vkPlaylistsSection" style="display:none">
+          <div class="vk-playlists-head">
+            <div class="vk-playlists-title"><i class="fa-solid fa-compact-disc"></i> Альбомы и плейлисты VK <span class="badge" id="vkPlaylistsCount">0</span></div>
+            <button class="btn-ghost" style="padding:5px 10px;font-size:11.5px" onclick="loadVkPlaylists(true)" title="Обновить список альбомов">
+              <i class="fa-solid fa-arrows-rotate"></i>
+            </button>
+          </div>
+          <div class="vk-playlists-row" id="vkPlaylistsRow"></div>
+        </div>
+
+        <!-- Active Album / Playlist Header Bar -->
+        <div class="vk-album-bar" id="vkAlbumDetailBar" style="display:none">
+          <button class="btn-ghost" onclick="closeVkPlaylistView()" style="padding:7px 12px;font-size:12px">
+            <i class="fa-solid fa-arrow-left"></i> Все треки
+          </button>
+          <img id="vkAlbumCover" class="vk-album-bar-cover" src="" alt="Album">
+          <div class="vk-album-bar-meta">
+            <div class="vk-album-bar-title" id="vkAlbumTitle">Альбом</div>
+            <div class="vk-album-bar-sub" id="vkAlbumSub">0 треков</div>
+          </div>
+          <div class="vk-album-bar-actions">
+            <button class="btn-primary" onclick="playActiveVkPlaylist(false)" style="padding:7px 14px;font-size:12px">
+              <i class="fa-solid fa-play"></i> Слушать
+            </button>
+            <button class="btn-ghost" onclick="playActiveVkPlaylist(true)" style="padding:7px 12px;font-size:12px" title="Случайный порядок">
+              <i class="fa-solid fa-shuffle"></i>
+            </button>
+          </div>
+        </div>
+
         <div class="track-table" id="myMusicTrackList"></div>
       </section>
 
@@ -869,7 +909,7 @@
               <i class="fa-solid fa-cloud-arrow-down"></i>
             </div>
             <div style="flex:1">
-              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.6.3</span></h3>
+              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.7.0</span></h3>
               <p class="settings-card-desc" id="updateStatusText">Автоматическая проверка новых релизов на GitHub включена.</p>
             </div>
           </div>
@@ -1307,6 +1347,6 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=1.6.3"></script>
+  <script src="app.js?v=1.7.0"></script>
 </body>
 </html>

@@ -43,7 +43,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37456;
-    public static final String APP_VERSION = "1.6.3";
+    public static final String APP_VERSION = "1.7.0";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
@@ -234,6 +234,18 @@ public class LocalServer {
             if (path.equals("/api/fetch_vk_tracks")) {
                 pool.execute(new RefreshRunnable(this, loadSession()));
                 sendJson(out, "{\"status\":\"ok\"}");
+                return;
+            }
+            if (path.equals("/api/vk_playlists")) {
+                sendJson(out, fetchVkPlaylists());
+                return;
+            }
+            if (path.equals("/api/vk_playlist_tracks")) {
+                Map<String, String> q = parseQuery(query);
+                String oid = q.containsKey("owner_id") ? q.get("owner_id") : "";
+                String aid = q.containsKey("album_id") ? q.get("album_id") : "";
+                String akey = q.containsKey("access_key") ? q.get("access_key") : "";
+                sendJson(out, fetchVkPlaylistTracks(oid, aid, akey));
                 return;
             }
             if (path.equals("/api/vk_charts")) {
@@ -1033,6 +1045,100 @@ public class LocalServer {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    private String fetchVkPlaylists() {
+        try {
+            JSONObject sess = loadSession();
+            String token = sess.optString("token", "").trim();
+            if (token.isEmpty()) return "{\"ok\":false,\"error\":\"no_token\",\"playlists\":[]}";
+            String uid = sess.optString("user_id", "").trim();
+            StringBuilder pb = new StringBuilder("count=50&extended=1&access_token=").append(enc(token)).append("&v=5.131");
+            if (!uid.isEmpty()) pb.append("&owner_id=").append(enc(uid));
+            String raw = vkApiCall("audio.getPlaylists", pb.toString());
+            JSONArray out = new JSONArray();
+            if (raw != null) {
+                JSONObject j = new JSONObject(raw);
+                JSONObject resp = j.optJSONObject("response");
+                JSONArray items = resp != null ? resp.optJSONArray("items") : null;
+                if (items != null) {
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject item = items.optJSONObject(i);
+                        if (item == null) continue;
+                        long id = item.optLong("id", 0);
+                        if (id == 0) continue;
+                        long ownerId = item.optLong("owner_id", 0);
+                        String accessKey = item.optString("access_key", "");
+                        String title = item.optString("title", "Плейлист");
+                        int count = item.optInt("count", 0);
+                        int year = item.optInt("year", 0);
+                        boolean isAlbum = item.optInt("type", 0) == 1 || year > 0;
+                        StringBuilder artistSb = new StringBuilder();
+                        JSONArray ma = item.optJSONArray("main_artists");
+                        if (ma != null) {
+                            for (int k = 0; k < ma.length(); k++) {
+                                JSONObject aObj = ma.optJSONObject(k);
+                                if (aObj != null) {
+                                    String n = aObj.optString("name", "");
+                                    if (!n.isEmpty()) {
+                                        if (artistSb.length() > 0) artistSb.append(", ");
+                                        artistSb.append(n);
+                                    }
+                                }
+                            }
+                        }
+                        String cover = "";
+                        JSONObject photo = item.optJSONObject("photo");
+                        if (photo != null) {
+                            cover = photo.optString("photo_300", photo.optString("photo_600", photo.optString("photo_270", "")));
+                        }
+                        if (cover.isEmpty()) {
+                            JSONArray thumbs = item.optJSONArray("thumbs");
+                            if (thumbs != null && thumbs.length() > 0) {
+                                JSONObject t0 = thumbs.optJSONObject(0);
+                                if (t0 != null) cover = t0.optString("photo_300", t0.optString("photo_600", t0.optString("photo_270", "")));
+                            }
+                        }
+                        JSONObject pl = new JSONObject();
+                        pl.put("id", id);
+                        pl.put("owner_id", ownerId);
+                        pl.put("access_key", accessKey);
+                        pl.put("title", title);
+                        pl.put("artist", artistSb.toString());
+                        pl.put("count", count);
+                        pl.put("year", year);
+                        pl.put("is_album", isAlbum);
+                        pl.put("cover", cover);
+                        out.put(pl);
+                    }
+                }
+            }
+            JSONObject r = new JSONObject();
+            r.put("ok", true);
+            r.put("playlists", out);
+            return r.toString();
+        } catch (Exception e) {
+            return "{\"ok\":false,\"error\":\"parse\",\"playlists\":[]}";
+        }
+    }
+
+    private String fetchVkPlaylistTracks(String oid, String aid, String akey) {
+        try {
+            String token = loadSession().optString("token", "").trim();
+            if (token.isEmpty()) return "{\"ok\":false,\"error\":\"no_token\",\"tracks\":[]}";
+            StringBuilder pb = new StringBuilder("count=200&access_token=").append(enc(token)).append("&v=5.131");
+            if (oid != null && !oid.isEmpty()) pb.append("&owner_id=").append(enc(oid));
+            if (aid != null && !aid.isEmpty()) pb.append("&album_id=").append(enc(aid));
+            if (akey != null && !akey.isEmpty()) pb.append("&access_key=").append(enc(akey));
+            String raw = vkApiCall("audio.get", pb.toString());
+            JSONArray tracks = raw != null ? extractAudioItems(raw) : new JSONArray();
+            JSONObject r = new JSONObject();
+            r.put("ok", true);
+            r.put("tracks", tracks);
+            return r.toString();
+        } catch (Exception e) {
+            return "{\"ok\":false,\"error\":\"parse\",\"tracks\":[]}";
+        }
     }
 
     private String fetchVkCharts(String kind) {
