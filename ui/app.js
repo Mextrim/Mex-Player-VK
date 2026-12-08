@@ -1,0 +1,3730 @@
+/**
+ * Mex Player - Core Frontend & Audio Engine
+ */
+
+// --- Global State ---
+let currentTrack = null;
+let currentPlaylist = [];
+let currentIndex = -1;
+let isPlaying = false;
+let isShuffle = false;
+let repeatMode = 0; // 0: off, 1: repeat-all, 2: repeat-one
+let volume = 0.8;
+let isMuted = false;
+let isVisualizerActive = false;
+let sleepTimerInterval = null;
+let sleepTimeRemaining = 0;
+let isMiniMode = false;
+let currentRadioFilter = 'all';
+let liveRadioTracks = {};
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Web Audio API & Equalizer Nodes
+let audioCtx = null;
+let audioSourceNode = null;
+let analyserNode = null;
+let eqFilters = [];
+const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+// Unified Audio Engine: Direct WASAPI/DirectSound playback without WebAudio CORS muting
+const audio = document.getElementById('audioElement');
+const btnPlayPause = document.getElementById('btnPlayPause');
+const playIcon = document.getElementById('playIcon');
+const seekbarFill = document.getElementById('seekbarFill');
+const seekbarThumb = document.getElementById('seekbarThumb');
+const currentTimeLabel = document.getElementById('currentTimeLabel');
+const durationLabel = document.getElementById('durationLabel');
+const trackTitle = document.getElementById('trackTitle');
+const trackArtist = document.getElementById('trackArtist');
+const trackCoverImg = document.getElementById('trackCoverImg');
+const volSlider = document.getElementById('volSlider');
+const volIcon = document.getElementById('volIcon');
+const sleepBadge = document.getElementById('sleepBadge');
+const visPane = document.getElementById('visPane');
+const visCanvas = document.getElementById('visCanvas');
+
+// --- IPC Bridge with Core Backend ---
+function ipcSend(action, payload = {}) {
+  if (window.MexAndroid) {
+    try {
+      if (action === 'open_url' && payload.url) {
+        window.MexAndroid.openExternalUrl(String(payload.url));
+        return;
+      }
+      if (action === 'open_vk_login') {
+        if (window.MexAndroid.openVkLogin) {
+          window.MexAndroid.openVkLogin();
+        } else {
+          window.MexAndroid.openExternalUrl('https://oauth.vk.com/authorize?client_id=6463690&scope=1073737727&redirect_uri=https://oauth.vk.com/blank.html&display=mobile&response_type=token&revoke=1');
+        }
+        return;
+      }
+      if (action === 'save_token' && payload.token) {
+        fetch('/api/save_token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }).then(() => setTimeout(() => { if (window.loadSavedSession) window.loadSavedSession(); }, 450)).catch(() => {});
+        return;
+      }
+      if (action === 'disconnect_vk') {
+        fetch('/api/disconnect_vk', { method: 'POST' })
+          .then(() => { if (window.applySession) window.applySession({ connected: false, token: '' }); })
+          .catch(() => {});
+        return;
+      }
+      if (action === 'fetch_vk_tracks') {
+        fetch('/api/fetch_vk_tracks', { method: 'POST' })
+          .then(() => setTimeout(() => { if (window.loadSavedSession) window.loadSavedSession(); }, 600))
+          .catch(() => {});
+        return;
+      }
+      if (action === 'get_local_music') {
+        fetch('/api/local_music')
+          .then(r => r.json())
+          .then(d => { if (window.onCoreMessage) window.onCoreMessage(d); })
+          .catch(() => {});
+        return;
+      }
+      if (action === 'save_track' && payload.url) {
+        if (window.MexAndroid.downloadTrack) {
+          window.MexAndroid.downloadTrack(String(payload.url), String(payload.filename || payload.title || 'MexPlayer_track.mp3'));
+        } else {
+          window.MexAndroid.openExternalUrl(String(payload.url));
+        }
+        return;
+      }
+      if (action === 'track_state') {
+        window.MexAndroid.updatePlayback(
+          String(payload.title || 'Mex Player'),
+          String(payload.artist || ''),
+          !!payload.is_playing,
+          !!payload.is_radio
+        );
+        return;
+      }
+    } catch (_) {}
+    return;
+  }
+
+  if (window.desktopAPI) {
+    if (action === 'close') {
+      window.desktopAPI.close();
+      return;
+    }
+    if (action === 'minimize') {
+      window.desktopAPI.minimize();
+      return;
+    }
+    if (action === 'maximize') {
+      window.desktopAPI.maximize();
+      return;
+    }
+  }
+
+  const data = JSON.stringify({ action, ...payload });
+  if (window.ipc && window.ipc.postMessage) {
+    window.ipc.postMessage(data);
+  } else {
+    console.log('[IPC Mock]', action, payload);
+  }
+}
+
+window.onerror = function(msg, url, lineNo, colNo, error) {
+  ipcSend('log', { log: `JS UNCAUGHT ERROR: ${msg} at line ${lineNo}:${colNo} (${url})` });
+};
+
+window.addEventListener('unhandledrejection', function(event) {
+  ipcSend('log', { log: `JS PROMISE REJECTION: ${event.reason}` });
+});
+
+// Make titlebar draggable
+document.getElementById('titlebar').addEventListener('mousedown', (e) => {
+  // Only drag if not clicking buttons or inputs
+  if (!e.target.closest('button, input, a, .search-box, .mode-switcher, .window-controls')) {
+    ipcSend('drag');
+  }
+});
+
+// --- Procedural High-Definition SVG Artwork Generator ---
+function escapeXml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function hashCode(str) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return hash;
+}
+
+function createArtSvg(config) {
+  const title = config.title || 'VK Music';
+  const subtitle = config.subtitle || 'Audio Stream';
+  const tag = config.tag || 'HQ AUDIO';
+  const color1 = config.color1 || '#1e3c72';
+  const color2 = config.color2 || '#2a5298';
+  const accent = config.accent || '#38bdf8';
+  const symbol = config.symbol || '♪';
+
+  const gId = 'g_' + Math.abs(hashCode(color1 + color2)).toString(16);
+  const rgId = 'rg_' + Math.abs(hashCode(accent + color1)).toString(16);
+  const tagWidth = Math.min(tag.length * 7.5 + 16, 120);
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="300" height="300">
+    <defs>
+      <linearGradient id="${gId}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${color1}"/>
+        <stop offset="100%" stop-color="${color2}"/>
+      </linearGradient>
+      <radialGradient id="${rgId}" cx="50%" cy="38%" r="65%">
+        <stop offset="0%" stop-color="${accent}" stop-opacity="0.45"/>
+        <stop offset="100%" stop-color="${color1}" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="p_${gId}" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#0c0e18" stop-opacity="0.88"/>
+        <stop offset="100%" stop-color="#06070d" stop-opacity="0.96"/>
+      </linearGradient>
+    </defs>
+    <!-- Background Card -->
+    <rect width="300" height="300" rx="16" fill="url(#${gId})"/>
+    <rect width="300" height="300" rx="16" fill="url(#${rgId})"/>
+    <!-- Audio Wave Rings -->
+    <circle cx="150" cy="104" r="84" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1.5"/>
+    <circle cx="150" cy="104" r="66" fill="none" stroke="rgba(255,255,255,0.11)" stroke-width="1.5"/>
+    <circle cx="150" cy="104" r="48" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="2"/>
+    <circle cx="150" cy="104" r="36" fill="${accent}" fill-opacity="0.28" stroke="${accent}" stroke-width="2.5"/>
+    <text x="150" y="117" font-family="'Segoe UI Emoji', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="34" font-weight="900" fill="#ffffff" text-anchor="middle">${escapeXml(symbol)}</text>
+    <!-- Top-left tag badge -->
+    <rect x="18" y="18" width="${tagWidth}" height="22" rx="11" fill="rgba(0,0,0,0.55)" stroke="${accent}" stroke-width="1"/>
+    <text x="${18 + tagWidth / 2}" y="33" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" font-weight="800" fill="${accent}" text-anchor="middle" letter-spacing="0.5">${escapeXml(tag)}</text>
+    <!-- Bottom frosted glass panel -->
+    <rect x="14" y="196" width="272" height="90" rx="12" fill="url(#p_${gId})" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+    <text x="26" y="232" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="800" fill="#ffffff" letter-spacing="0.2">${escapeXml(title.slice(0, 22))}</text>
+    <text x="26" y="258" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" font-weight="600" fill="rgba(255,255,255,0.72)">${escapeXml(subtitle.slice(0, 26))}</text>
+    <!-- Equalizer Mini Indicator -->
+    <rect x="240" y="244" width="4" height="18" rx="2" fill="${accent}"/>
+    <rect x="248" y="234" width="4" height="28" rx="2" fill="${accent}"/>
+    <rect x="256" y="248" width="4" height="14" rx="2" fill="${accent}"/>
+    <rect x="264" y="238" width="4" height="24" rx="2" fill="${accent}"/>
+  </svg>`;
+
+  try {
+    return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg.trim())));
+  } catch (e) {
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.trim());
+  }
+}
+
+function getFallbackCover(title, artist) {
+  return createArtSvg({
+    title: (title || 'VK Music').slice(0, 20),
+    subtitle: (artist || 'Audio Track').slice(0, 26),
+    tag: 'VK TRACK',
+    color1: '#1e1e38',
+    color2: '#0b0c16',
+    accent: '#2787f5',
+    symbol: '🎵'
+  });
+}
+
+const RADIO_LOGO_EXTS = {
+  ep: 'jpg',
+  maximum: 'jpg',
+  nashe: 'jpg',
+  rusradio: 'jpg',
+  ultra: 'jpg'
+};
+
+const PUBLIC_STATION_LOGOS = {
+  "ep": "https://top-radio.ru/assets/image/radio/180/europa-plus.png",
+  "dfm": "https://top-radio.ru/assets/image/radio/180/dfm.png",
+  "newradio": "https://top-radio.ru/assets/image/radio/180/new-radio.png",
+  "rusradio": "https://top-radio.ru/assets/image/radio/180/rusradio.png",
+  "hitfm": "https://top-radio.ru/assets/image/radio/180/hit-fm.png",
+  "dorognoe": "https://top-radio.ru/assets/image/radio/180/dorojnoe.png",
+  "nashe": "https://top-radio.ru/assets/image/radio/180/nashe-radio.png",
+  "maximum": "https://top-radio.ru/assets/image/radio/180/maximum.png",
+  "ultra": "https://top-radio.ru/assets/image/radio/180/radio-ultra.png",
+  "retroclub": "https://top-radio.ru/assets/image/radio/180/retro-fm.png",
+  "montecarlo": "https://top-radio.ru/assets/image/radio/180/monte-carlo.png",
+  "radiojazz": "https://radiojazzfm.ru/favicons/apple-touch-icon.png",
+  "chillhop": "https://chillhop.com/apple-touch-icon.png",
+  "record": "https://www.radiorecord.ru/upload/stations_images/record_image600_colored_fill.png",
+  "rec_alltimers": "https://www.radiorecord.ru/upload/stations_images/khity-vsekh-vremen_image600_colored_fill.png",
+  "rec_bighits": "https://www.radiorecord.ru/upload/stations_images/bighits_image600_colored_fill.png",
+  "rec_russianhits": "https://www.radiorecord.ru/upload/stations_images/russianhits_image600_colored_fill.png",
+  "rec_rus": "https://www.radiorecord.ru/upload/stations_images/rus_image600_colored_fill.png",
+  "rec_deep": "https://www.radiorecord.ru/upload/stations_images/deep_image600_colored_fill.png",
+  "rec_tm": "https://www.radiorecord.ru/upload/stations_images/tm_image600_colored_fill.png",
+  "rec_rmx": "https://www.radiorecord.ru/upload/stations_images/rmx_image600_colored_fill.png",
+  "rec_vip": "https://www.radiorecord.ru/upload/stations_images/vip_image600_colored_fill.png",
+  "rec_club": "https://www.radiorecord.ru/upload/stations_images/club_image600_colored_fill.png",
+  "rec_fut": "https://www.radiorecord.ru/upload/stations_images/fbass_image600_colored_fill.png",
+  "rec_melodic": "https://www.radiorecord.ru/upload/stations_images/melodic_image600_colored_fill.png",
+  "rec_techno": "https://www.radiorecord.ru/upload/stations_images/techno_image600_colored_fill.png",
+  "rec_mini": "https://www.radiorecord.ru/upload/stations_images/mini_image600_colored_fill.png",
+  "rec_tiesto": "https://www.radiorecord.ru/upload/stations_images/tiesto_image600_colored_fill.png",
+  "rec_armin": "https://www.radiorecord.ru/upload/stations_images/armin_image600_colored_fill.png",
+  "rec_asot": "https://www.radiorecord.ru/upload/stations_images/armin_image600_colored_fill.png",
+  "rec_eurodance": "https://www.radiorecord.ru/upload/stations_images/eurodance_image600_colored_fill.png",
+  "rec_mashup": "https://www.radiorecord.ru/upload/stations_images/mashup_image600_colored_fill.png",
+  "rec_summer": "https://www.radiorecord.ru/upload/stations_images/summer-dance_image600_colored_fill.png",
+  "rec_phonk": "https://www.radiorecord.ru/upload/stations_images/phonk_image600_colored_fill.png",
+  "rec_trap": "https://www.radiorecord.ru/upload/stations_images/trap_image600_colored_fill.png",
+  "rec_ps": "https://www.radiorecord.ru/upload/stations_images/progr_image600_colored_fill.png",
+  "rec_dub": "https://www.radiorecord.ru/upload/stations_images/dub_image600_colored_fill.png",
+  "rec_neurofunk": "https://www.radiorecord.ru/upload/stations_images/neurofunk_image600_colored_fill.png",
+  "rec_brks": "https://www.radiorecord.ru/upload/stations_images/brks_image600_colored_fill.png",
+  "rec_liquid": "https://www.radiorecord.ru/upload/stations_images/liquidfunk_image600_colored_fill.png",
+  "rec_jackin": "https://www.radiorecord.ru/upload/stations_images/jackin_image600_colored_fill.png",
+  "rec_pump": "https://www.radiorecord.ru/upload/stations_images/pump_image600_colored_fill.png",
+  "rec_hardstyle": "https://www.radiorecord.ru/upload/stations_images/teo_image600_colored_fill.png",
+  "rec_rave": "https://www.radiorecord.ru/upload/stations_images/rave_image600_colored_fill.png",
+  "rec_mf": "https://www.radiorecord.ru/upload/stations_images/mf_image600_colored_fill.png",
+  "rec_rock": "https://www.radiorecord.ru/upload/stations_images/rock_image600_colored_fill.png",
+  "rec_mdl": "https://www.radiorecord.ru/upload/stations_images/mdl_image600_colored_fill.png",
+  "rec_goa": "https://www.radiorecord.ru/upload/stations_images/goa_image600_colored_fill.png",
+  "rec_chill": "https://www.radiorecord.ru/upload/stations_images/chil_image600_colored_fill.png",
+  "rec_lofi": "https://www.radiorecord.ru/upload/stations_images/lofi_image600_colored_fill.png",
+  "rec_chillhouse": "https://www.radiorecord.ru/upload/stations_images/chillhouse_image600_colored_fill.png",
+  "rec_ambient": "https://www.radiorecord.ru/upload/stations_images/ambient_image600_colored_fill.png",
+  "rec_synth": "https://www.radiorecord.ru/upload/stations_images/synth_image600_colored_fill.png",
+  "rec_sd90": "https://www.radiorecord.ru/upload/stations_images/sd90_image600_colored_fill.png",
+  "rec_rv": "https://www.radiorecord.ru/upload/stations_images/rv19_image600_colored_fill.png",
+  "rec_1980": "https://www.radiorecord.ru/upload/stations_images/1980_image600_colored_fill.png",
+  "rec_2000": "https://www.radiorecord.ru/upload/stations_images/record00_image600_colored_fill.png",
+  "rec_gold": "https://www.radiorecord.ru/upload/stations_images/gold_image600_colored_fill.png",
+  "rec_gop": "https://www.radiorecord.ru/upload/stations_images/gop_image600_colored_fill.png",
+  "rec_2010": "https://www.radiorecord.ru/upload/stations_images/2010_image600_colored_fill.png"
+};
+
+function getStationPublicLogo(id) {
+  if (!id) return '';
+  const cleanId = String(id).replace(/^radio-/, '');
+  return PUBLIC_STATION_LOGOS[cleanId] || '';
+}
+
+function getStationLogo(id) {
+  if (!id) return 'icons/icon.png';
+  const cleanId = String(id).replace(/^radio-/, '');
+  const ext = RADIO_LOGO_EXTS[cleanId] || 'png';
+  return `radio_logos/${cleanId}.${ext}`;
+}
+
+function getRadioSvgFallback(id) {
+  if (id) {
+    return getStationLogo(id);
+  }
+  const station = radioStations.find(s => s.id === id);
+  if (station && station.cover) return station.cover;
+  return createArtSvg({
+    title: 'Radio Live',
+    subtitle: 'Stream 24/7',
+    tag: 'FM RADIO',
+    color1: '#1e293b',
+    color2: '#0f172a',
+    accent: '#2787f5',
+    symbol: '📻'
+  });
+}
+
+// Built-in demo tracks removed; live tracks come from VK Charts, VK My Music, Radio, or local files
+const chartTracks = [];
+
+function isLegacyDemoTrack(t) {
+  return !!(t && t.src && String(t.src).includes('soundhelix.com'));
+}
+
+// Verified High Quality 24/7 Live Radio Stations (60 Stations)
+const radioStations = [
+  {
+    id: "ep",
+    title: "Европа Плюс",
+    subtitle: "106.2 FM • Топ хиты планеты",
+    genre: "top",
+    badge: "HQ 256k",
+    cover: getStationLogo("ep"),
+    src: "https://ep256.hostingradio.ru:8052/europaplus256.mp3"
+  },
+  {
+    id: "record",
+    title: "Радио Рекорд",
+    subtitle: "106.3 FM • Dance & EDM Россия",
+    genre: "top",
+    badge: "LIVE 96k",
+    cover: getStationLogo("record"),
+    src: "https://radiorecord.hostingradio.ru/rr_main96.aacp"
+  },
+  {
+    id: "dfm",
+    title: "DFM",
+    subtitle: "107.4 FM • Клубный танцевальный вайб",
+    genre: "top",
+    badge: "MP3 128k",
+    cover: getStationLogo("dfm"),
+    src: "https://dfm.hostingradio.ru/dfm128.mp3"
+  },
+  {
+    id: "newradio",
+    title: "Новое Радио",
+    subtitle: "98.4 FM • Главные русские суперхиты",
+    genre: "top",
+    badge: "LIVE 96k",
+    cover: getStationLogo("newradio"),
+    src: "https://stream.newradio.ru/novoe96.aacp"
+  },
+  {
+    id: "rusradio",
+    title: "Русское Радио",
+    subtitle: "105.7 FM • Всенародные хиты",
+    genre: "top",
+    badge: "AAC 96k",
+    cover: getStationLogo("rusradio"),
+    src: "https://rusradio.hostingradio.ru/rusradio96.aacp"
+  },
+  {
+    id: "hitfm",
+    title: "Хит FM",
+    subtitle: "107.4 FM • Мировые стопроцентные хиты",
+    genre: "top",
+    badge: "107.4 FM",
+    cover: getStationLogo("hitfm"),
+    src: "https://hitfm.hostingradio.ru/hitfm128.mp3"
+  },
+  {
+    id: "dorognoe",
+    title: "Дорожное Радио",
+    subtitle: "96.0 FM • Вместе в пути",
+    genre: "top",
+    badge: "96.0 FM",
+    cover: getStationLogo("dorognoe"),
+    src: "https://dorognoe.hostingradio.ru/dorognoe"
+  },
+  {
+    id: "rec_alltimers",
+    title: "Record All Hits",
+    subtitle: "Хиты всех времен и эпох",
+    genre: "top",
+    badge: "ALL HITS",
+    cover: getStationLogo("rec_alltimers"),
+    src: "https://radiorecord.hostingradio.ru/alltimers96.aacp"
+  },
+  {
+    id: "rec_bighits",
+    title: "Record Big Hits",
+    subtitle: "Самые горячие мировые суперхиты",
+    genre: "top",
+    badge: "BIG HITS",
+    cover: getStationLogo("rec_bighits"),
+    src: "https://radiorecord.hostingradio.ru/bighits96.aacp"
+  },
+  {
+    id: "rec_russianhits",
+    title: "Record Russian Hits",
+    subtitle: "Лучшие российские поп-хиты",
+    genre: "top",
+    badge: "RUS HITS",
+    cover: getStationLogo("rec_russianhits"),
+    src: "https://radiorecord.hostingradio.ru/russianhits96.aacp"
+  },
+  {
+    id: "rec_rus",
+    title: "Record Russian Mix",
+    subtitle: "Танцевальные русские ремиксы 24/7",
+    genre: "club",
+    badge: "RUS MIX",
+    cover: getStationLogo("rec_rus"),
+    src: "https://radiorecord.hostingradio.ru/rus96.aacp"
+  },
+  {
+    id: "rec_deep",
+    title: "Record Deep",
+    subtitle: "Атмосферный глубокий хаус & чилл",
+    genre: "club",
+    badge: "DEEP",
+    cover: getStationLogo("rec_deep"),
+    src: "https://radiorecord.hostingradio.ru/deep96.aacp"
+  },
+  {
+    id: "rec_tm",
+    title: "Record Trancemission",
+    subtitle: "Легендарный транс & прогрессив",
+    genre: "club",
+    badge: "TRANCE",
+    cover: getStationLogo("rec_tm"),
+    src: "https://radiorecord.hostingradio.ru/tm96.aacp"
+  },
+  {
+    id: "rec_rmx",
+    title: "Record Remix",
+    subtitle: "Эксклюзивные треки лучших DJ мира",
+    genre: "club",
+    badge: "REMIX",
+    cover: getStationLogo("rec_rmx"),
+    src: "https://radiorecord.hostingradio.ru/rmx96.aacp"
+  },
+  {
+    id: "rec_vip",
+    title: "Record VIP House",
+    subtitle: "Премиальный клубный House",
+    genre: "club",
+    badge: "VIP HOUSE",
+    cover: getStationLogo("rec_vip"),
+    src: "https://radiorecord.hostingradio.ru/vip96.aacp"
+  },
+  {
+    id: "rec_club",
+    title: "Record Club / EDM",
+    subtitle: "Главные фестивальные бэнгеры",
+    genre: "club",
+    badge: "EDM",
+    cover: getStationLogo("rec_club"),
+    src: "https://radiorecord.hostingradio.ru/club96.aacp"
+  },
+  {
+    id: "rec_fut",
+    title: "Record Future House",
+    subtitle: "Модный футуристичный хаус",
+    genre: "club",
+    badge: "FUTURE",
+    cover: getStationLogo("rec_fut"),
+    src: "https://radiorecord.hostingradio.ru/fut96.aacp"
+  },
+  {
+    id: "rec_melodic",
+    title: "Record Melodic Techno",
+    subtitle: "Мелодичный гипнотический саунд",
+    genre: "club",
+    badge: "MELODIC",
+    cover: getStationLogo("rec_melodic"),
+    src: "https://radiorecord.hostingradio.ru/melodic96.aacp"
+  },
+  {
+    id: "rec_techno",
+    title: "Record Techno",
+    subtitle: "Прямой подземный берлинский бит",
+    genre: "club",
+    badge: "TECHNO",
+    cover: getStationLogo("rec_techno"),
+    src: "https://radiorecord.hostingradio.ru/techno96.aacp"
+  },
+  {
+    id: "rec_mini",
+    title: "Record Minimal / Tech",
+    subtitle: "Минимал-тек и андеграунд ритмы",
+    genre: "club",
+    badge: "MINIMAL",
+    cover: getStationLogo("rec_mini"),
+    src: "https://radiorecord.hostingradio.ru/mini96.aacp"
+  },
+  {
+    id: "rec_tiesto",
+    title: "Record Tiesto",
+    subtitle: "Лучшие сеты & треки Tiesto",
+    genre: "club",
+    badge: "TIESTO",
+    cover: getStationLogo("rec_tiesto"),
+    src: "https://radiorecord.hostingradio.ru/tiesto96.aacp"
+  },
+  {
+    id: "rec_armin",
+    title: "Armin van Buuren",
+    subtitle: "Шоу & треки Короля Транса",
+    genre: "club",
+    badge: "ARMIN",
+    cover: getStationLogo("rec_armin"),
+    src: "https://radiorecord.hostingradio.ru/armin96.aacp"
+  },
+  {
+    id: "rec_asot",
+    title: "Record Trance Classics",
+    subtitle: "Золотая коллекция транс-хитов",
+    genre: "club",
+    badge: "TRANCE CLX",
+    cover: getStationLogo("rec_asot"),
+    src: "https://radiorecord.hostingradio.ru/tm96.aacp"
+  },
+  {
+    id: "rec_eurodance",
+    title: "Record Eurodance",
+    subtitle: "Энергичный европейский данс",
+    genre: "club",
+    badge: "EURODANCE",
+    cover: getStationLogo("rec_eurodance"),
+    src: "https://radiorecord.hostingradio.ru/eurodance96.aacp"
+  },
+  {
+    id: "rec_mashup",
+    title: "Record Mashup",
+    subtitle: "Взрывные мэшапы и гибрид-миксы",
+    genre: "club",
+    badge: "MASHUP",
+    cover: getStationLogo("rec_mashup"),
+    src: "https://radiorecord.hostingradio.ru/mashup96.aacp"
+  },
+  {
+    id: "rec_summer",
+    title: "Record Summer Dance",
+    subtitle: "Солнечный пляжный хаус & вайб",
+    genre: "club",
+    badge: "SUMMER",
+    cover: getStationLogo("rec_summer"),
+    src: "https://radiorecord.hostingradio.ru/summerparty96.aacp"
+  },
+  {
+    id: "rec_phonk",
+    title: "Record Phonk",
+    subtitle: "Дрифт-фонк, мемфис и 808 cowbell",
+    genre: "bass",
+    badge: "PHONK",
+    cover: getStationLogo("rec_phonk"),
+    src: "https://radiorecord.hostingradio.ru/phonk96.aacp"
+  },
+  {
+    id: "rec_trap",
+    title: "Record Trap",
+    subtitle: "Качающие трэп-биты и плотный бас",
+    genre: "bass",
+    badge: "TRAP",
+    cover: getStationLogo("rec_trap"),
+    src: "https://radiorecord.hostingradio.ru/trap96.aacp"
+  },
+  {
+    id: "rec_ps",
+    title: "Record Pirate Station",
+    subtitle: "Культовый Drum & Bass фестиваль",
+    genre: "bass",
+    badge: "D&B",
+    cover: getStationLogo("rec_ps"),
+    src: "https://radiorecord.hostingradio.ru/ps96.aacp"
+  },
+  {
+    id: "rec_dub",
+    title: "Record Dubstep",
+    subtitle: "Тяжелый и мощный бас-драйв",
+    genre: "bass",
+    badge: "DUBSTEP",
+    cover: getStationLogo("rec_dub"),
+    src: "https://radiorecord.hostingradio.ru/dub96.aacp"
+  },
+  {
+    id: "rec_neurofunk",
+    title: "Record Neurofunk",
+    subtitle: "Мрачный скоростной нейрофанк",
+    genre: "bass",
+    badge: "NEURO",
+    cover: getStationLogo("rec_neurofunk"),
+    src: "https://radiorecord.hostingradio.ru/neurofunk96.aacp"
+  },
+  {
+    id: "rec_brks",
+    title: "Record Breaks",
+    subtitle: "Ломаные ритмы & Breakbeat",
+    genre: "bass",
+    badge: "BREAKS",
+    cover: getStationLogo("rec_brks"),
+    src: "https://radiorecord.hostingradio.ru/brks96.aacp"
+  },
+  {
+    id: "rec_liquid",
+    title: "Record Liquid Funk",
+    subtitle: "Мягкий и душевный Drum & Bass",
+    genre: "bass",
+    badge: "LIQUID",
+    cover: getStationLogo("rec_liquid"),
+    src: "https://radiorecord.hostingradio.ru/liquidfunk96.aacp"
+  },
+  {
+    id: "rec_jackin",
+    title: "Record Bass House",
+    subtitle: "Плотный качающий Bass House",
+    genre: "bass",
+    badge: "BASS HOUSE",
+    cover: getStationLogo("rec_jackin"),
+    src: "https://radiorecord.hostingradio.ru/jackin96.aacp"
+  },
+  {
+    id: "rec_pump",
+    title: "Колбасный Цех",
+    subtitle: "Легендарный рейв и пампинг-хаус",
+    genre: "bass",
+    badge: "PUMP",
+    cover: getStationLogo("rec_pump"),
+    src: "https://radiorecord.hostingradio.ru/pump96.aacp"
+  },
+  {
+    id: "rec_hardstyle",
+    title: "Record Hardstyle",
+    subtitle: "Максимальная скорость и Hard-бас",
+    genre: "bass",
+    badge: "HARD",
+    cover: getStationLogo("rec_hardstyle"),
+    src: "https://radiorecord.hostingradio.ru/teo96.aacp"
+  },
+  {
+    id: "rec_rave",
+    title: "Record Rave FM",
+    subtitle: "Олдскульный рейв и хардкор",
+    genre: "bass",
+    badge: "RAVE",
+    cover: getStationLogo("rec_rave"),
+    src: "https://radiorecord.hostingradio.ru/rave96.aacp"
+  },
+  {
+    id: "rec_mf",
+    title: "Маятник Фуко",
+    subtitle: "Новая школа рэпа и хип-хопа",
+    genre: "bass",
+    badge: "RAP",
+    cover: getStationLogo("rec_mf"),
+    src: "https://radiorecord.hostingradio.ru/mf96.aacp"
+  },
+  {
+    id: "nashe",
+    title: "Наше Радио",
+    subtitle: "101.7 FM • Легенды русского рока",
+    genre: "rock",
+    badge: "101.7 FM",
+    cover: getStationLogo("nashe"),
+    src: "https://nashe1.hostingradio.ru/nashe-128.mp3"
+  },
+  {
+    id: "maximum",
+    title: "Радио MAXIMUM",
+    subtitle: "103.7 FM • Рок-хиты всех направлений",
+    genre: "rock",
+    badge: "103.7 FM",
+    cover: getStationLogo("maximum"),
+    src: "https://maximum.hostingradio.ru/maximum96.aacp"
+  },
+  {
+    id: "rec_rock",
+    title: "Record Rock",
+    subtitle: "Энергичный хард-рок и альтернатива",
+    genre: "rock",
+    badge: "HARD ROCK",
+    cover: getStationLogo("rec_rock"),
+    src: "https://radiorecord.hostingradio.ru/rock96.aacp"
+  },
+  {
+    id: "ultra",
+    title: "Радио ULTRA",
+    subtitle: "70.19 FM • Альтернативный рок и метал",
+    genre: "rock",
+    badge: "ULTRA ROCK",
+    cover: getStationLogo("ultra"),
+    src: "https://nashe1.hostingradio.ru/ultra-128.mp3"
+  },
+  {
+    id: "rec_mdl",
+    title: "Record Медляк FM",
+    subtitle: "Лучшие рок-баллады и медляки",
+    genre: "rock",
+    badge: "SLOW ROCK",
+    cover: getStationLogo("rec_mdl"),
+    src: "https://radiorecord.hostingradio.ru/mdl96.aacp"
+  },
+  {
+    id: "rec_goa",
+    title: "Record GOA / PSY",
+    subtitle: "Психоделический транс и гоа-рок",
+    genre: "rock",
+    badge: "GOA/PSY",
+    cover: getStationLogo("rec_goa"),
+    src: "https://radiorecord.hostingradio.ru/goa96.aacp"
+  },
+  {
+    id: "rec_chill",
+    title: "Record Chill-Out",
+    subtitle: "Расслабляющий эмбиент и чиллаут",
+    genre: "chill",
+    badge: "CHILL",
+    cover: getStationLogo("rec_chill"),
+    src: "https://radiorecord.hostingradio.ru/chil96.aacp"
+  },
+  {
+    id: "rec_lofi",
+    title: "Record Lo-Fi",
+    subtitle: "Уютные расслабляющие Lo-Fi биты",
+    genre: "chill",
+    badge: "LO-FI",
+    cover: getStationLogo("rec_lofi"),
+    src: "https://radiorecord.hostingradio.ru/lofi96.aacp"
+  },
+  {
+    id: "chillhop",
+    title: "Chillhop / Lo-Fi Beats",
+    subtitle: "Идеально для кода, учёбы и отдыха",
+    genre: "chill",
+    badge: "CHILLHOP",
+    cover: getStationLogo("chillhop"),
+    src: "https://streams.fluxfm.de/Chillhop/mp3-128/streams.fluxfm.de/"
+  },
+  {
+    id: "rec_chillhouse",
+    title: "Record Chill House",
+    subtitle: "Мягкий солнечный лаунж-хаус",
+    genre: "chill",
+    badge: "CHILL HOUSE",
+    cover: getStationLogo("rec_chillhouse"),
+    src: "https://radiorecord.hostingradio.ru/chillhouse96.aacp"
+  },
+  {
+    id: "montecarlo",
+    title: "Радио Monte Carlo",
+    subtitle: "102.1 FM • Музыка со вкусом и лаунж",
+    genre: "chill",
+    badge: "102.1 FM",
+    cover: getStationLogo("montecarlo"),
+    src: "https://montecarlo.hostingradio.ru/montecarlo96.aacp"
+  },
+  {
+    id: "radiojazz",
+    title: "Radio Jazz",
+    subtitle: "89.1 FM • Изысканный классический джаз",
+    genre: "chill",
+    badge: "89.1 FM",
+    cover: getStationLogo("radiojazz"),
+    src: "https://nashe1.hostingradio.ru/jazz-128.mp3"
+  },
+  {
+    id: "rec_ambient",
+    title: "Record Ambient",
+    subtitle: "Космический медитативный эмбиент",
+    genre: "chill",
+    badge: "AMBIENT",
+    cover: getStationLogo("rec_ambient"),
+    src: "https://radiorecord.hostingradio.ru/ambient96.aacp"
+  },
+  {
+    id: "rec_synth",
+    title: "Record Synthwave",
+    subtitle: "Ретровейв, синтвейв и неоновый 80-е",
+    genre: "chill",
+    badge: "SYNTHWAVE",
+    cover: getStationLogo("rec_synth"),
+    src: "https://radiorecord.hostingradio.ru/synth96.aacp"
+  },
+  {
+    id: "rec_sd90",
+    title: "Супердискотека 90-х",
+    subtitle: "Культовые танцевальные хиты 90-х",
+    genre: "retro",
+    badge: "90s DISCO",
+    cover: getStationLogo("rec_sd90"),
+    src: "https://radiorecord.hostingradio.ru/sd9096.aacp"
+  },
+  {
+    id: "retroclub",
+    title: "Ретро FM Клуб",
+    subtitle: "Золотые диско-хиты 70-80-90-х",
+    genre: "retro",
+    badge: "GOLD HITS",
+    cover: getStationLogo("retroclub"),
+    src: "https://retroclub.hostingradio.ru/retroclub224.aacp"
+  },
+  {
+    id: "rec_rv",
+    title: "Record Руки Вверх!",
+    subtitle: "Все суперхиты группы Сергея Жукова",
+    genre: "retro",
+    badge: "РУКИ ВВЕРХ",
+    cover: getStationLogo("rec_rv"),
+    src: "https://radiorecord.hostingradio.ru/rv96.aacp"
+  },
+  {
+    id: "rec_1980",
+    title: "Record 80-х",
+    subtitle: "Золотая эпоха синти-попа и диско 80-х",
+    genre: "retro",
+    badge: "80s HITS",
+    cover: getStationLogo("rec_1980"),
+    src: "https://radiorecord.hostingradio.ru/198096.aacp"
+  },
+  {
+    id: "rec_2000",
+    title: "Рекорд 00-х",
+    subtitle: "Культовая клубная музыка двухтысячных",
+    genre: "retro",
+    badge: "2000s HITS",
+    cover: getStationLogo("rec_2000"),
+    src: "https://radiorecord.hostingradio.ru/200096.aacp"
+  },
+  {
+    id: "rec_gold",
+    title: "Record Gold",
+    subtitle: "Вечная золотая классика танцполов",
+    genre: "retro",
+    badge: "GOLD",
+    cover: getStationLogo("rec_gold"),
+    src: "https://radiorecord.hostingradio.ru/gold96.aacp"
+  },
+  {
+    id: "rec_gop",
+    title: "Record Гоп FM",
+    subtitle: "Легендарный клубный пацанский движ",
+    genre: "retro",
+    badge: "ГОП FM",
+    cover: getStationLogo("rec_gop"),
+    src: "https://radiorecord.hostingradio.ru/gop96.aacp"
+  },
+  {
+    id: "rec_2010",
+    title: "Record 10's Dance",
+    subtitle: "Танцевальные гимны 2010-х годов",
+    genre: "retro",
+    badge: "2010s",
+    cover: getStationLogo("rec_2010"),
+    src: "https://radiorecord.hostingradio.ru/201096.aacp"
+  }
+];
+
+// Safe Storage Wrapper (handles WebView2 about:blank / restricted origins gracefully)
+const safeStorage = {
+  _mem: {},
+  getItem(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (e) {
+      return this._mem[key] || null;
+    }
+  },
+  setItem(key, val) {
+    try {
+      window.localStorage.setItem(key, val);
+    } catch (e) {
+      this._mem[key] = String(val);
+    }
+  },
+  removeItem(key) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch (e) {
+      delete this._mem[key];
+    }
+  },
+  get(key) { return this.getItem(key); },
+  set(key, val) { return this.setItem(key, val); },
+  remove(key) { return this.removeItem(key); }
+};
+
+let hlsLoaderPromise = null;
+function ensureHlsJs() {
+  if (window.Hls) return Promise.resolve(window.Hls);
+  if (hlsLoaderPromise) return hlsLoaderPromise;
+  hlsLoaderPromise = new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1';
+    s.async = true;
+    s.onload = () => resolve(window.Hls || null);
+    s.onerror = () => { hlsLoaderPromise = null; resolve(null); };
+    document.head.appendChild(s);
+  });
+  return hlsLoaderPromise;
+}
+
+// --- Radio stream quality selection (per station, remembered) ---
+// Each preset: [id, short label, full label, src (null = station default), HLS target kbps]
+const RADIO_QUALITY_PRESETS = {
+  ep: [
+    ['128', '128k', '128 kbps · MP3', 'https://ep128.hostingradio.ru:8030/ep128'],
+    ['256', '256k', '256 kbps · MP3', null]
+  ],
+  dfm: [
+    ['96', '96k', '96 kbps · AAC', 'https://dfm.hostingradio.ru/dfm96.aacp'],
+    ['128', '128k', '128 kbps · MP3', null]
+  ],
+  newradio: [
+    ['32', '32k', '32 kbps · AAC', 'https://stream.newradio.ru/novoe32.aacp'],
+    ['96', '96k', '96 kbps · AAC', null],
+    ['128', '128k', '128 kbps · MP3', 'https://icecast-newradio.cdnvideo.ru/newradio3']
+  ],
+  rusradio: [
+    ['96', '96k', '96 kbps · AAC', null],
+    ['128', '128k', '128 kbps · MP3', 'https://rusradio.hostingradio.ru/rusradio128.mp3']
+  ],
+  hitfm: [
+    ['96', '96k', '96 kbps · AAC', 'https://hitfm.hostingradio.ru/hitfm96.aacp'],
+    ['128', '128k', '128 kbps · MP3', null]
+  ],
+  maximum: [
+    ['96', '96k', '96 kbps · AAC', null],
+    ['128', '128k', '128 kbps · MP3', 'https://maximum.hostingradio.ru/maximum128.mp3']
+  ],
+  montecarlo: [
+    ['96', '96k', '96 kbps · AAC', null],
+    ['128', '128k', '128 kbps · MP3', 'https://montecarlo.hostingradio.ru/montecarlo128.mp3']
+  ],
+  nashe: [
+    ['64', '64k', '64 kbps · MP3', 'https://nashe1.hostingradio.ru/nashe-64.mp3'],
+    ['128', '128k', '128 kbps · MP3', null]
+  ],
+  ultra: [
+    ['64', '64k', '64 kbps · MP3', 'https://nashe1.hostingradio.ru/ultra-64.mp3'],
+    ['128', '128k', '128 kbps · MP3', null]
+  ],
+  radiojazz: [
+    ['64', '64k', '64 kbps · MP3', 'https://nashe1.hostingradio.ru/jazz-64.mp3'],
+    ['128', '128k', '128 kbps · MP3', null]
+  ],
+  retroclub: [
+    ['224', '224k', '224 kbps · AAC', null],
+    ['256', '256k', '256 kbps · MP3', 'https://retro.hostingradio.ru:8043/retro256.mp3'],
+    ['320', '320k', '320 kbps · MP3', 'https://retro.hostingradio.ru:8014/retro320.mp3']
+  ],
+  chillhop: [
+    ['aac64', '64k', '64 kbps · AAC', 'https://streams.fluxfm.de/Chillhop/aac-64/streams.fluxfm.de/'],
+    ['mp64', '64k', '64 kbps · MP3', 'https://streams.fluxfm.de/Chillhop/mp3-64/streams.fluxfm.de/'],
+    ['128', '128k', '128 kbps · MP3', null],
+    ['320', '320k', '320 kbps · MP3', 'https://streams.fluxfm.de/Chillhop/mp3-320/streams.fluxfm.de/']
+  ]
+};
+
+let radioQualityPrefs = {};
+try { radioQualityPrefs = JSON.parse(safeStorage.getItem('mex_radio_quality') || '{}') || {}; } catch (_) { radioQualityPrefs = {}; }
+const radioQualityCache = new Map();
+
+function getRadioQualities(st) {
+  if (!st) return [];
+  if (radioQualityCache.has(st.id)) return radioQualityCache.get(st.id);
+  let defs = RADIO_QUALITY_PRESETS[st.id];
+  if (!defs && (st.id === 'record' || st.id.startsWith('rec_'))) {
+    const m = /\/([^\/]+?)96\.aacp$/.exec(st.src || '');
+    if (m) {
+      const slug = m[1] === 'rr_main' ? 'record' : `record-${m[1]}`;
+      const hls = `https://hls-01-radiorecord.hostingradio.ru/${slug}/playlist.m3u8`;
+      defs = [
+        ['hls32', '32k', '32 kbps · AAC', hls, 32],
+        ['hls64', '64k', '64 kbps · AAC', hls, 64],
+        ['96', '96k', '96 kbps · AAC', null],
+        ['hls112', '112k', '112 kbps · AAC', hls, 112]
+      ];
+    }
+  }
+  const list = (defs || []).map(d => ({
+    id: d[0], short: d[1], label: d[2],
+    src: d[3] || st.src, hlsKbps: d[4] || 0, isDefault: !d[3]
+  }));
+  radioQualityCache.set(st.id, list);
+  return list;
+}
+
+function getStationQuality(st) {
+  const list = getRadioQualities(st);
+  if (!list.length) return { id: 'default', short: '', label: '', src: st.src, hlsKbps: 0, isDefault: true };
+  return list.find(q => q.id === radioQualityPrefs[st.id]) || list.find(q => q.isDefault) || list[0];
+}
+
+function stationTrack(station) {
+  const qo = getStationQuality(station);
+  const def = getRadioQualities(station).find(q => q.isDefault);
+  return {
+    id: `radio-${station.id}`,
+    stationId: station.id,
+    stationTitle: station.title,
+    title: station.title,
+    artist: "🔴 Прямой эфир",
+    album: station.subtitle,
+    cover: station.cover,
+    duration: 0,
+    src: qo.src,
+    hlsKbps: qo.hlsKbps || 0,
+    qualityId: qo.id,
+    fallbackSrc: def ? def.src : station.src,
+    isRadio: true
+  };
+}
+
+function playStation(station) {
+  if (currentTrack && currentTrack.stationId === station.id) {
+    togglePlay();
+  } else {
+    playTrack(stationTrack(station), radioStations);
+  }
+  updatePlayingCardsState();
+}
+
+function stationBadgeInner(station, playing, isHome) {
+  const hasQ = getRadioQualities(station).length > 1;
+  const head = playing ? (isHome ? '● LIVE' : '● В ЭФИРЕ') : '';
+  if (!hasQ) return escapeHtml(head || station.badge || 'LIVE');
+  const q = getStationQuality(station);
+  return `${escapeHtml(playing ? `${head} · ${q.short}` : q.short)} <i class="fa-solid fa-chevron-down badge-caret"></i>`;
+}
+
+function stationBadgeHtml(station, playing, isHome) {
+  const hasQ = getRadioQualities(station).length > 1;
+  const attrs = hasQ
+    ? ` title="Выбрать качество потока" onclick="event.stopPropagation();openRadioQualityMenu('${station.id}', this)"`
+    : '';
+  return `<span class="card-badge ${playing ? 'live' : ''} ${hasQ ? 'quality' : ''}"${attrs}>${stationBadgeInner(station, playing, isHome)}</span>`;
+}
+
+function closeRadioQualityMenu() {
+  const m = document.getElementById('radioQualityMenu');
+  if (m) m.remove();
+  document.removeEventListener('mousedown', radioQualityOutside, true);
+  document.removeEventListener('keydown', radioQualityKey, true);
+}
+function radioQualityOutside(e) {
+  const m = document.getElementById('radioQualityMenu');
+  if (m && !m.contains(e.target)) closeRadioQualityMenu();
+}
+function radioQualityKey(e) {
+  if (e.key === 'Escape') closeRadioQualityMenu();
+}
+
+function openRadioQualityMenu(stationId, anchor) {
+  closeRadioQualityMenu();
+  const st = radioStations.find(s => s.id === stationId);
+  if (!st || !anchor) return;
+  const list = getRadioQualities(st);
+  if (list.length < 2) return;
+  const cur = getStationQuality(st);
+  const m = document.createElement('div');
+  m.id = 'radioQualityMenu';
+  m.className = 'radio-quality-menu';
+  m.innerHTML = `<div class="rq-head"><i class="fa-solid fa-signal"></i><div><div class="rq-title">Качество потока</div><div class="rq-sub">${escapeHtml(st.title)}</div></div></div>` +
+    list.slice().reverse().map(q => `<button class="rq-item ${q.id === cur.id ? 'active' : ''}" data-q="${q.id}"><span class="rq-label">${escapeHtml(q.label)}</span><span class="rq-tags">${q.isDefault ? '<span class="rq-tag">по умолчанию</span>' : ''}${q.hlsKbps ? '<span class="rq-tag hls">HLS</span>' : ''}</span><i class="fa-solid fa-check rq-check"></i></button>`).join('');
+  document.body.appendChild(m);
+  m.querySelectorAll('.rq-item').forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      setStationQuality(stationId, b.dataset.q);
+      closeRadioQualityMenu();
+    };
+  });
+  const r = anchor.getBoundingClientRect();
+  const mw = m.offsetWidth, mh = m.offsetHeight;
+  const left = Math.min(Math.max(8, r.right - mw), window.innerWidth - mw - 8);
+  let top = r.bottom + 6;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+  m.style.left = left + 'px';
+  m.style.top = top + 'px';
+  document.addEventListener('mousedown', radioQualityOutside, true);
+  document.addEventListener('keydown', radioQualityKey, true);
+}
+
+function setStationQuality(stationId, qid) {
+  const st = radioStations.find(s => s.id === stationId);
+  if (!st) return;
+  radioQualityPrefs[stationId] = qid;
+  safeStorage.setItem('mex_radio_quality', JSON.stringify(radioQualityPrefs));
+  const q = getStationQuality(st);
+  renderGenreGrid();
+  renderRadioGrid(currentRadioFilter);
+  if (currentTrack && currentTrack.stationId === stationId) {
+    if (isPlaying) {
+      playTrack(stationTrack(st));
+    } else {
+      Object.assign(currentTrack, stationTrack(st));
+    }
+  }
+  updateRadioQualityButton();
+  showToast(`Качество «${st.title}»: ${q.label}`, 'fa-solid fa-signal');
+}
+
+function updateRadioQualityButton() {
+  const btn = document.getElementById('btnRadioQuality');
+  if (!btn) return;
+  const st = currentTrack && currentTrack.stationId ? radioStations.find(s => s.id === currentTrack.stationId) : null;
+  if (st && getRadioQualities(st).length > 1 && (currentTrack.isRadio || !currentTrack.duration)) {
+    const q = getStationQuality(st);
+    btn.style.display = '';
+    btn.textContent = q.short;
+    btn.title = `Качество потока: ${q.label} (нажмите, чтобы изменить)`;
+  } else {
+    btn.style.display = 'none';
+  }
+}
+
+let myMusicTracks = JSON.parse(safeStorage.getItem('vk_my_music') || '[]');
+let favoriteTracks = JSON.parse(safeStorage.getItem('vk_favorites') || '[]');
+let localTracks = [];
+
+// Purge any legacy dummy SoundHelix tracks and heal blocked covers
+function healTrackCovers(tracks) {
+  if (!Array.isArray(tracks)) return [];
+  return tracks
+    .filter(t => !isLegacyDemoTrack(t))
+    .map(t => {
+      if (!t.cover || t.cover.includes('images.unsplash.com')) {
+        t.cover = getFallbackCover(t.title, t.artist);
+      }
+      return t;
+    });
+}
+const rawMyCount = myMusicTracks.length;
+const rawFavCount = favoriteTracks.length;
+myMusicTracks = healTrackCovers(myMusicTracks);
+favoriteTracks = healTrackCovers(favoriteTracks);
+if (myMusicTracks.length !== rawMyCount) {
+  saveMyMusic();
+}
+if (favoriteTracks.length !== rawFavCount) {
+  saveFavorites();
+}
+
+// --- Audio Playback Core (Direct Output to Windows Audio Engine) ---
+function initAudioContext() {
+  if (audioCtx) return;
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioContext();
+  } catch (err) {
+    console.warn('AudioContext init error:', err);
+  }
+}
+
+function playTrack(track, playlist = null) {
+  if (!track) return;
+  if (playlist) {
+    currentPlaylist = playlist;
+    currentIndex = playlist.findIndex(t => t.id === track.id || t.title === track.title);
+  }
+
+  const isRadio = !!(track.isRadio || !track.duration);
+  if (isRadio) {
+    if (!track.stationId && track.id) {
+      track.stationId = String(track.id).replace(/^radio-/, '');
+    }
+    if (!track.stationTitle) {
+      track.stationTitle = track.title;
+    }
+    if (!track.album && track.subtitle) {
+      track.album = track.subtitle;
+    }
+    track.duration = 0;
+    track.isRadio = true;
+    const stationDef = radioStations.find(s => s.id === track.stationId);
+    if (stationDef) {
+      track = stationTrack(stationDef);
+    }
+  }
+
+  currentTrack = track;
+  radioErrorRetries = 0;
+  if (audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  if (appSettings && appSettings.rememberTrack) {
+    try {
+      safeStorage.set('vkplayer_last_track', JSON.stringify({
+        id: track.id,
+        stationId: track.stationId,
+        stationTitle: track.stationTitle,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        cover: track.cover,
+        duration: track.duration,
+        src: track.src,
+        isRadio
+      }));
+    } catch (_) {}
+  }
+  if (isRadio && !track.artist) {
+    track.artist = "🔴 Прямой эфир";
+  }
+
+  if (isRadio) {
+    stopActiveRadioPoller();
+    delete track.radioArtist;
+    delete track.radioSongTitle;
+  } else {
+    stopActiveRadioPoller();
+  }
+
+  ipcSend('log', {
+    log: `playTrack: "${track.title}" by "${track.artist}", isRadio=${isRadio}, src="${track.src}"`
+  });
+
+  // Apply volume and unmute state before playback
+  audio.volume = isMuted ? 0 : volume;
+  audio.muted = isMuted;
+
+  // Update audio source if changed (with lazy-loaded HLS support if needed)
+  if (track.src && track.src.includes('.m3u8')) {
+    const startHls = (HlsLib) => {
+      if (currentTrack !== track) return;
+      if (HlsLib && HlsLib.isSupported()) {
+        if (window.currentHls) {
+          window.currentHls.destroy();
+        }
+        const hls = new HlsLib();
+        hls.loadSource(track.src);
+        hls.attachMedia(audio);
+        if (track.hlsKbps) {
+          hls.on(HlsLib.Events.MANIFEST_PARSED, (_, data) => {
+            let best = 0, diff = Infinity;
+            data.levels.forEach((l, i) => {
+              const d = Math.abs((l.bitrate || l.averageBitrate || 0) / 1000 - track.hlsKbps);
+              if (d < diff) { diff = d; best = i; }
+            });
+            hls.currentLevel = best;
+          });
+        }
+        hls.on(HlsLib.Events.ERROR, (_, d) => {
+          if (!d || !d.fatal) return;
+          hls.destroy();
+          if (window.currentHls === hls) window.currentHls = null;
+          if (track.fallbackSrc && currentTrack === track) {
+            showToast('Поток HLS недоступен — включён стандартный', 'fa-solid fa-triangle-exclamation');
+            audio.src = track.fallbackSrc;
+            audio.load();
+            audio.play().catch(() => {});
+          }
+        });
+        window.currentHls = hls;
+        audio.play().catch(() => {});
+      } else {
+        const plainSrc = (track.isRadio && track.fallbackSrc) ? track.fallbackSrc : track.src;
+        if (audio.src !== plainSrc) audio.src = plainSrc;
+        audio.play().catch(() => {});
+      }
+    };
+    if (window.Hls) {
+      startHls(window.Hls);
+    } else {
+      ensureHlsJs().then(startHls);
+    }
+  } else {
+    if (window.currentHls) {
+      window.currentHls.destroy();
+      window.currentHls = null;
+    }
+    if (audio.src !== track.src || isRadio) {
+      audio.src = track.src;
+      if (isRadio) audio.load();
+    }
+  }
+
+  const playPromise = audio.play();
+  if (playPromise !== undefined) {
+    playPromise.then(() => {
+      ipcSend('log', {
+        log: `audio.play() SUCCESS: "${track.title}" (vol: ${audio.volume}, muted: ${audio.muted})`
+      });
+      isPlaying = true;
+      updatePlayerUI();
+      syncTrackState(true);
+    }).catch(err => {
+      if (err && err.name === 'AbortError') return;
+      ipcSend('log', {
+        log: `audio.play() FAILED for "${track.title}": ${err.name} - ${err.message}`
+      });
+      console.warn('Playback notice:', err);
+      isPlaying = false;
+      updatePlayerUI();
+      syncTrackState(false);
+      showToast(`Ошибка воспроизведения: ${err.message}`, 'fa-solid fa-triangle-exclamation');
+    });
+  }
+
+  isPlaying = true;
+  updatePlayerUI();
+
+  // Update native window title via IPC
+  if (isRadio) {
+    ipcSend('set_title', { title: `📻 [В ЭФИРЕ] ${track.title} | Mex Player` });
+  } else {
+    ipcSend('set_title', { title: `🎵 ${track.artist} — ${track.title} | Mex Player` });
+  }
+
+  // Sync track state for OBS Widget & Text files
+  syncTrackState(true);
+
+  // Update active row highlighting
+  updateActiveRows();
+}
+
+function togglePlay() {
+  if (!currentTrack || isLegacyDemoTrack(currentTrack)) {
+    if (isLegacyDemoTrack(currentTrack)) {
+      currentTrack = null;
+      safeStorage.remove('vkplayer_last_track');
+      updatePlayerUI();
+    }
+    showToast('Выберите трек или радиостанцию для воспроизведения', 'fa-solid fa-music');
+    return;
+  }
+
+  if (audio.paused) {
+    const isRadio = !!(currentTrack.isRadio || !currentTrack.duration);
+    if ((!audio.src || isRadio) && currentTrack.src) {
+      playTrack(currentTrack, currentPlaylist.length ? currentPlaylist : null);
+      return;
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    audio.volume = isMuted ? 0 : volume;
+    audio.muted = isMuted;
+    audio.play().then(() => {
+      ipcSend('log', { log: `togglePlay: resumed "${currentTrack.title}"` });
+      isPlaying = true;
+      updatePlayerUI();
+      syncTrackState(true);
+    }).catch(e => {
+      ipcSend('log', { log: `togglePlay error: ${e.message}` });
+      console.error(e);
+    });
+  } else {
+    audio.pause();
+    ipcSend('log', { log: `togglePlay: paused "${currentTrack.title}"` });
+    isPlaying = false;
+    stopActiveRadioPoller();
+    updatePlayerUI();
+    syncTrackState(false);
+  }
+}
+
+function nextTrack() {
+  if (currentPlaylist.length === 0) return;
+  if (isShuffle) {
+    currentIndex = Math.floor(Math.random() * currentPlaylist.length);
+  } else {
+    currentIndex = (currentIndex + 1) % currentPlaylist.length;
+  }
+  playTrack(currentPlaylist[currentIndex]);
+}
+
+function prevTrack() {
+  if (currentPlaylist.length === 0) return;
+  if (audio.currentTime > 3) {
+    audio.currentTime = 0;
+    return;
+  }
+  if (isShuffle) {
+    currentIndex = Math.floor(Math.random() * currentPlaylist.length);
+  } else {
+    currentIndex = (currentIndex - 1 + currentPlaylist.length) % currentPlaylist.length;
+  }
+  playTrack(currentPlaylist[currentIndex]);
+}
+
+function seek(e) {
+  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration)) {
+    return; // Don't seek live streams
+  }
+  const container = document.getElementById('seekbarContainer');
+  const rect = container.getBoundingClientRect();
+  const clickX = e.clientX - rect.left;
+  const ratio = Math.max(0, Math.min(1, clickX / rect.width));
+  if (audio.duration) {
+    audio.currentTime = ratio * audio.duration;
+    syncTrackState(null, true);
+  }
+}
+
+function handleSeekHover(e) {
+  const container = document.getElementById('seekbarContainer');
+  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration)) {
+    container.title = "Прямой эфир (Live stream)";
+    return;
+  }
+  const rect = container.getBoundingClientRect();
+  const hoverX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+  const ratio = hoverX / rect.width;
+  if (audio.duration) {
+    container.title = formatTime(ratio * audio.duration);
+  }
+}
+
+function setVolume(val) {
+  volume = Math.max(0, Math.min(100, parseFloat(val))) / 100;
+  audio.volume = volume;
+  if (volume > 0 && isMuted) {
+    isMuted = false;
+  }
+  audio.muted = isMuted;
+  updateVolumeUI();
+}
+
+function toggleMute() {
+  isMuted = !isMuted;
+  audio.muted = isMuted;
+  audio.volume = isMuted ? 0 : volume;
+  updateVolumeUI();
+  ipcSend('log', { log: `toggleMute: isMuted=${isMuted}, volume=${audio.volume}` });
+}
+
+function updateVolumeUI() {
+  const currentVol = isMuted ? 0 : Math.round(volume * 100);
+  volSlider.value = currentVol;
+  if (volIcon) {
+    if (isMuted || volume === 0) {
+      volIcon.className = "fa-solid fa-volume-xmark";
+    } else if (volume < 0.5) {
+      volIcon.className = "fa-solid fa-volume-low";
+    } else {
+      volIcon.className = "fa-solid fa-volume-high";
+    }
+  }
+}
+
+function toggleShuffle() {
+  isShuffle = !isShuffle;
+  document.getElementById('btnShuffle')?.classList.toggle('active', isShuffle);
+  document.getElementById('btnNpShuffle')?.classList.toggle('active', isShuffle);
+}
+
+function toggleRepeat() {
+  repeatMode = (repeatMode + 1) % 3;
+  [document.getElementById('btnRepeat'), document.getElementById('btnNpRepeat')].forEach(btn => {
+    if (!btn) return;
+    if (repeatMode === 0) {
+      btn.classList.remove('active');
+      btn.title = "Повтор выключен";
+    } else if (repeatMode === 1) {
+      btn.classList.add('active');
+      btn.title = "Повторять все треки";
+    } else {
+      btn.classList.add('active');
+      btn.title = "Повторять один трек";
+    }
+  });
+}
+
+// Audio Event Listeners with backend logging
+let lastSyncTime = 0;
+let lastSyncedPayloadKey = '';
+let lastSyncedPos = -1;
+function syncTrackState(playingOverride = null, force = false) {
+  if (!currentTrack) return;
+  const now = Date.now();
+  const isRadio = !!(currentTrack.isRadio || !currentTrack.duration);
+  const currentlyPlaying = playingOverride !== null ? playingOverride : !audio.paused;
+
+  const titleToSend = currentTrack.title;
+  const artistToSend = isRadio
+    ? (currentTrack.album || 'Прямой эфир')
+    : currentTrack.artist;
+
+  const dur = isRadio ? 0 : Math.round(audio.duration || currentTrack.duration || 0);
+  const curPos = isRadio ? 0 : Math.round(audio.currentTime || 0);
+  const stationId = isRadio ? (currentTrack.stationId || String(currentTrack.id || '').replace(/^radio-/, '')) : '';
+  const stationObj = stationId ? radioStations.find(s => s.id === stationId) : null;
+  const radioQualityShort = stationObj ? (getStationQuality(stationObj).short || '') : '';
+  const coverToSend = (currentTrack.cover && currentTrack.cover.startsWith('http')) ? currentTrack.cover : (getStationPublicLogo(stationId || currentTrack.id) || '');
+  const obsCoverToSend = (currentTrack.cover && currentTrack.cover.startsWith('radio_logos/'))
+    ? `/${currentTrack.cover}`
+    : (coverToSend || currentTrack.cover || '');
+
+  const payloadKey = `${titleToSend}|${artistToSend}|${currentTrack.album || ''}|${coverToSend}|${obsCoverToSend}|${dur}|${currentlyPlaying}|${isRadio}|${radioQualityShort}`;
+  if (isRadio && !force && payloadKey === lastSyncedPayloadKey) {
+    return;
+  }
+  const posJumped = !isRadio && lastSyncedPos >= 0 && Math.abs(curPos - lastSyncedPos) > 3 && (now - lastSyncTime < 3000);
+  if (!force && payloadKey === lastSyncedPayloadKey && !posJumped && (now - lastSyncTime) < 4000) {
+    return;
+  }
+  lastSyncedPayloadKey = payloadKey;
+  lastSyncedPos = curPos;
+
+  const payload = {
+    title: titleToSend,
+    artist: artistToSend,
+    album: currentTrack.album || (isRadio ? 'Прямой эфир' : 'Сингл'),
+    cover: coverToSend,
+    obs_cover: obsCoverToSend,
+    is_radio: isRadio,
+    station_id: stationId,
+    quality: radioQualityShort,
+    duration: dur,
+    current_time: curPos,
+    is_playing: currentlyPlaying
+  };
+
+  if (window.desktopAPI) {
+    try {
+      fetch('http://127.0.0.1:37456/api/set_track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).catch(() => {});
+    } catch (_) {}
+  } else {
+    ipcSend('track_state', payload);
+  }
+
+  lastSyncTime = now;
+}
+
+// Native HTML5 Audio Events
+audio.addEventListener('play', () => {
+  ipcSend('log', { log: `[Audio Event] 'play' - readyState: ${audio.readyState}` });
+});
+
+audio.addEventListener('playing', () => {
+  ipcSend('log', { log: `[Audio Event] 'playing' - AUDIO IS STREAMING AUDIBLY (vol: ${audio.volume}, muted: ${audio.muted})` });
+  isPlaying = true;
+  updatePlayerUI();
+  syncTrackState(true);
+});
+
+audio.addEventListener('pause', () => {
+  ipcSend('log', { log: `[Audio Event] 'pause'` });
+  isPlaying = false;
+  updatePlayerUI();
+  syncTrackState(false);
+});
+
+audio.addEventListener('waiting', () => {
+  ipcSend('log', { log: `[Audio Event] 'waiting' (buffering...)` });
+});
+
+audio.addEventListener('canplay', () => {
+  ipcSend('log', { log: `[Audio Event] 'canplay' (stream ready to play)` });
+});
+
+let radioErrorRetries = 0;
+audio.addEventListener('error', () => {
+  if (!audio.getAttribute('src')) return;
+  const code = audio.error ? audio.error.code : 0;
+  const msg = audio.error ? audio.error.message : 'Unknown';
+  ipcSend('log', { log: `[Audio Event] 'error': Code ${code} (${msg}), src="${audio.src}"` });
+  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration) && isPlaying && radioErrorRetries < 1) {
+    radioErrorRetries++;
+    const retrySrc = currentTrack.src;
+    setTimeout(() => {
+      if (currentTrack && currentTrack.src === retrySrc && isPlaying) {
+        audio.src = retrySrc;
+        audio.load();
+        audio.play().catch(() => {});
+      }
+    }, 400);
+    return;
+  }
+  isPlaying = false;
+  updatePlayerUI();
+  syncTrackState(false);
+  if (currentTrack) {
+    showToast(`Ошибка потока (${code || 'сеть'}): ${currentTrack.title}`, 'fa-solid fa-triangle-exclamation');
+  }
+});
+
+audio.addEventListener('timeupdate', () => {
+  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration)) {
+    if (!durationLabel.querySelector('.live-badge-time')) {
+      durationLabel.innerHTML = '<span class="live-badge-time"><span class="live-pulse-dot"></span>LIVE</span>';
+    }
+    if (!currentTimeLabel.querySelector('.live-onair-label')) {
+      currentTimeLabel.innerHTML = '<span class="live-onair-label">В ЭФИРЕ</span>';
+    }
+    seekbarFill.style.width = '100%';
+    seekbarFill.style.background = 'linear-gradient(90deg, #ff4d6d, #2787f5)';
+    if (Date.now() - lastSyncTime > 2000) {
+      syncTrackState();
+    }
+    return;
+  }
+  seekbarFill.style.background = '';
+  if (audio.duration) {
+    const ratio = (audio.currentTime / audio.duration) * 100;
+    seekbarFill.style.width = `${ratio}%`;
+    seekbarThumb.style.left = `${ratio}%`;
+    currentTimeLabel.textContent = formatTime(audio.currentTime);
+
+    if (Date.now() - lastSyncTime > 1000) {
+      syncTrackState();
+      updateDiscordPreview();
+    }
+  }
+});
+
+audio.addEventListener('loadedmetadata', () => {
+  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration)) {
+    durationLabel.innerHTML = '<span class="live-badge-time"><span class="live-pulse-dot"></span>LIVE</span>';
+    currentTimeLabel.innerHTML = '<span class="live-onair-label">В ЭФИРЕ</span>';
+  } else {
+    durationLabel.textContent = formatTime(audio.duration || currentTrack.duration || 0);
+  }
+});
+
+audio.addEventListener('ended', () => {
+  ipcSend('log', { log: `[Audio Event] 'ended' - Track finished` });
+
+  // Sleep timer: Stop after current track (1T)
+  if (sleepBadge && sleepBadge.textContent === '1T') {
+    sleepBadge.style.display = 'none';
+    sleepBadge.textContent = '';
+    isPlaying = false;
+    updatePlayerUI();
+    syncTrackState(false);
+    return;
+  }
+
+  if (repeatMode === 2) {
+    audio.currentTime = 0;
+    audio.play();
+  } else if (repeatMode === 1 || isShuffle || currentIndex < currentPlaylist.length - 1) {
+    nextTrack();
+  } else {
+    isPlaying = false;
+    updatePlayerUI();
+    syncTrackState(false);
+  }
+});
+
+// Update UI
+function updatePlayerUI() {
+  if (currentTrack) {
+    if (currentTrack.isRadio || !currentTrack.duration) {
+      trackTitle.innerHTML = `<span class="radio-live-tag"><span class="live-dot"></span>LIVE</span>${escapeHtml(currentTrack.title)}`;
+      trackArtist.textContent = currentTrack.album || "🔴 Прямой эфир";
+      trackCoverImg.src = currentTrack.cover;
+      trackCoverImg.onerror = function() {
+        this.src = getFallbackCover(currentTrack.title, currentTrack.artist);
+      };
+
+      durationLabel.innerHTML = '<span class="live-badge-time"><span class="live-pulse-dot"></span>LIVE</span>';
+      currentTimeLabel.innerHTML = '<span class="live-onair-label">В ЭФИРЕ</span>';
+      seekbarFill.style.width = '100%';
+      seekbarFill.style.background = 'linear-gradient(90deg, #ff4d6d, #2787f5)';
+    } else {
+      trackTitle.textContent = currentTrack.title;
+      trackArtist.textContent = currentTrack.artist;
+      trackCoverImg.src = currentTrack.cover;
+      trackCoverImg.onerror = function() {
+        this.src = getFallbackCover(currentTrack.title, currentTrack.artist);
+      };
+      seekbarFill.style.background = '';
+      durationLabel.textContent = formatTime(currentTrack.duration || audio.duration || 0);
+    }
+
+    const btnLike = document.getElementById('btnLikeCurrent');
+    const isFav = favoriteTracks.some(t => t.id === currentTrack.id || (t.title === currentTrack.title && t.artist === currentTrack.artist));
+    btnLike.classList.toggle('liked', isFav);
+    const likeIcon = document.getElementById('currentLikeIcon');
+    if (likeIcon) {
+      likeIcon.className = isFav ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
+    }
+
+    const btnAddVk = document.getElementById('btnAddCurrentVk');
+    const addVkIcon = document.getElementById('currentAddVkIcon');
+    if (btnAddVk) {
+      const canAdd = !!(currentTrack.owner_id && currentTrack.id && !(currentTrack.isRadio || !currentTrack.duration));
+      btnAddVk.style.display = canAdd ? 'flex' : 'none';
+      if (canAdd) {
+        const added = isTrackInMyMusic(currentTrack);
+        btnAddVk.classList.toggle('added', added);
+        btnAddVk.title = added ? 'Уже на вашей странице VK' : 'Добавить к себе на страницу VK';
+        if (addVkIcon) addVkIcon.className = added ? 'fa-solid fa-check' : 'fa-solid fa-plus';
+      }
+    }
+  }
+
+  if (playIcon) {
+    if (isPlaying) {
+      playIcon.className = 'fa-solid fa-pause';
+      btnPlayPause.title = "Пауза";
+    } else {
+      playIcon.className = 'fa-solid fa-play';
+      btnPlayPause.title = "Воспроизвести";
+    }
+  }
+
+  // Update playing cards & active track row indicators in-place without rebuilding DOM
+  updatePlayingCardsState();
+  updateActiveRows();
+  updateDiscordPreview();
+  updateNowPlayingOverlay();
+  renderQueueList();
+  updateRadioQualityButton();
+}
+
+function updatePlayingCardsState() {
+  document.querySelectorAll('.card-item[data-station-id]').forEach(card => {
+    const stId = card.dataset.stationId;
+    const station = radioStations.find(s => s.id === stId);
+    if (!station) return;
+    const isStationPlaying = !!(currentTrack && (currentTrack.src === station.src || currentTrack.stationId === station.id) && isPlaying);
+    card.classList.toggle('playing', isStationPlaying);
+
+    const badge = card.querySelector('.card-badge');
+    if (badge) {
+      badge.classList.toggle('live', isStationPlaying);
+      const isHome = !!card.closest('#genreGrid');
+      badge.innerHTML = stationBadgeInner(station, isStationPlaying, isHome);
+    }
+
+    const playBtnIcon = card.querySelector('.card-play-btn i');
+    if (playBtnIcon) {
+      playBtnIcon.className = isStationPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play';
+    }
+
+    const art = card.querySelector('.card-art');
+    if (art) {
+      let eqBars = art.querySelector('.card-eq-bars');
+      if (isStationPlaying && !eqBars) {
+        eqBars = document.createElement('div');
+        eqBars.className = 'card-eq-bars';
+        eqBars.innerHTML = '<div class="card-eq-bar"></div><div class="card-eq-bar"></div><div class="card-eq-bar"></div><div class="card-eq-bar"></div>';
+        art.insertBefore(eqBars, art.querySelector('.card-play-btn'));
+      } else if (!isStationPlaying && eqBars) {
+        eqBars.remove();
+      }
+    }
+  });
+}
+
+function updateDiscordPreview() {
+  const dTitle = document.getElementById('discordPreviewTitle');
+  const dArtist = document.getElementById('discordPreviewArtist');
+  const dAlbum = document.getElementById('discordPreviewAlbum');
+  const dCover = document.getElementById('discordPreviewCover');
+  const dTime = document.getElementById('discordPreviewTime');
+  if (!dTitle) return;
+
+  if (currentTrack) {
+    const isRadio = !!(currentTrack.isRadio || !currentTrack.duration);
+    dTitle.textContent = currentTrack.title || 'Mex Player';
+    dArtist.textContent = isRadio ? (currentTrack.album || 'Прямой эфир') : (currentTrack.artist || 'Неизвестный исполнитель');
+    dAlbum.textContent = currentTrack.album || (isRadio ? 'Радиостанция' : 'Mex Player');
+    if (isRadio) {
+      dTime.textContent = '🔴 Прямой эфир';
+    } else {
+      const cur = formatTime(audio.currentTime || 0);
+      const dur = formatTime(audio.duration || currentTrack.duration || 0);
+      dTime.textContent = `${cur} / ${dur}`;
+    }
+    if (dCover) {
+      dCover.src = currentTrack.cover || 'https://cdn.discordapp.com/app-assets/1575029335943946250/1575029411252539552.png';
+    }
+  } else {
+    dTitle.textContent = 'Mex Player';
+    dArtist.textContent = 'Музыка под твой вайб';
+    dAlbum.textContent = 'Mex Player';
+    dTime.textContent = 'Остановлено';
+  }
+}
+
+function formatTime(sec) {
+  if (!sec || isNaN(sec)) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+// --- Visualizer Rendering ---
+function toggleVisualizer() {
+  isVisualizerActive = !isVisualizerActive;
+  visPane.classList.toggle('active', isVisualizerActive);
+  document.getElementById('btnVisToggle').classList.toggle('active', isVisualizerActive);
+  if (isVisualizerActive) {
+    drawVisualizer();
+  }
+}
+
+let visPhase = 0;
+function drawVisualizer() {
+  if (!isVisualizerActive) return;
+  requestAnimationFrame(drawVisualizer);
+
+  const canvas = visCanvas;
+  if (!canvas || !canvas.parentElement) return;
+  const ctx = canvas.getContext('2d');
+  canvas.width = canvas.parentElement.clientWidth;
+  canvas.height = canvas.parentElement.clientHeight;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const numBars = 48;
+  const barWidth = (canvas.width / numBars) * 0.7;
+  const gap = (canvas.width - numBars * barWidth) / (numBars + 1);
+
+  visPhase += isPlaying ? 0.08 : 0.01;
+
+  for (let i = 0; i < numBars; i++) {
+    let barHeight = 4;
+    if (isPlaying) {
+      const wave1 = Math.sin(visPhase + i * 0.22);
+      const wave2 = Math.cos(visPhase * 1.4 - i * 0.15);
+      const wave3 = Math.sin(visPhase * 0.5 + i * 0.35);
+      const intensity = Math.abs(wave1 * 0.5 + wave2 * 0.3 + wave3 * 0.2);
+      barHeight = 8 + intensity * (canvas.height * 0.7) * (audio.volume || 0.8);
+    }
+
+    const x = gap + i * (barWidth + gap);
+    const y = canvas.height - barHeight;
+
+    const gradient = ctx.createLinearGradient(0, y, 0, canvas.height);
+    gradient.addColorStop(0, '#2787f5');
+    gradient.addColorStop(0.5, '#6851ff');
+    gradient.addColorStop(1, '#ff3366');
+
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(x, y, barWidth, barHeight, [4, 4, 0, 0]);
+    } else {
+      ctx.rect(x, y, barWidth, barHeight);
+    }
+    ctx.fill();
+  }
+}
+
+// --- 10-Band Equalizer Setup ---
+function initAudioNodes() {
+  if (audioSourceNode) return;
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!audioCtx) audioCtx = new AudioContextClass();
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+
+    audioSourceNode = audioCtx.createMediaElementSource(audio);
+    eqFilters = EQ_FREQUENCIES.map((freq, i) => {
+      const filter = audioCtx.createBiquadFilter();
+      if (i === 0) {
+        filter.type = 'lowshelf';
+      } else if (i === EQ_FREQUENCIES.length - 1) {
+        filter.type = 'highshelf';
+      } else {
+        filter.type = 'peaking';
+        filter.Q.value = 1.4;
+      }
+      filter.frequency.value = freq;
+      filter.gain.value = 0;
+      return filter;
+    });
+
+    let lastNode = audioSourceNode;
+    for (const f of eqFilters) {
+      lastNode.connect(f);
+      lastNode = f;
+    }
+    lastNode.connect(audioCtx.destination);
+  } catch (err) {
+    console.warn('AudioContext node setup notice:', err);
+  }
+}
+
+function setupEqualizerUI() {
+  const container = document.getElementById('eqSlidersRow');
+  container.innerHTML = '';
+
+  EQ_FREQUENCIES.forEach((freq, idx) => {
+    const band = document.createElement('div');
+    band.className = 'eq-band';
+
+    const label = freq >= 1000 ? `${freq / 1000}k` : `${freq}`;
+    band.innerHTML = `
+      <input type="range" min="-12" max="12" value="0" step="1" oninput="setEqBand(${idx}, this.value)">
+      <span class="eq-freq">${label}</span>
+    `;
+    container.appendChild(band);
+  });
+}
+
+function setEqBand(index, gain) {
+  initAudioNodes();
+  if (eqFilters[index]) {
+    eqFilters[index].gain.value = parseFloat(gain);
+  }
+}
+
+function applyEqPreset(preset, btn) {
+  document.querySelectorAll('.eq-preset-btn').forEach(b => b.classList.remove('active'));
+  const targetBtn = btn || (typeof event !== 'undefined' ? event.target : null);
+  if (targetBtn) targetBtn.classList.add('active');
+
+  const presets = {
+    flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    bass: [8, 7, 5, 2, 0, 0, 0, 1, 2, 3],
+    rock: [5, 4, 2, 0, -1, 1, 3, 4, 5, 5],
+    pop: [-1, 1, 3, 4, 3, 1, 0, 2, 4, 4],
+    vocal: [-2, -2, 0, 2, 4, 5, 4, 2, 0, -1],
+    electronic: [6, 5, 2, 0, -2, 2, 1, 4, 6, 6]
+  };
+
+  const values = presets[preset] || presets.flat;
+  const sliders = document.querySelectorAll('#eqSlidersRow input[type=range]');
+  values.forEach((val, idx) => {
+    if (sliders[idx]) sliders[idx].value = val;
+    setEqBand(idx, val);
+  });
+}
+
+// --- Sleep Timer ---
+function setSleepTimer(minutes, btn) {
+  document.querySelectorAll('.sleep-options .sleep-btn').forEach(b => b.classList.remove('active'));
+  const targetBtn = btn || (typeof event !== 'undefined' ? event.target : null);
+  if (targetBtn) targetBtn.classList.add('active');
+
+  clearInterval(sleepTimerInterval);
+
+  if (minutes === 0) {
+    sleepBadge.style.display = 'none';
+    closeModal('sleepModal');
+    return;
+  }
+
+  if (minutes === -1) {
+    sleepBadge.textContent = "1T";
+    sleepBadge.style.display = 'block';
+    closeModal('sleepModal');
+    return;
+  }
+
+  sleepTimeRemaining = minutes * 60;
+  sleepBadge.style.display = 'block';
+  updateSleepBadge();
+
+  sleepTimerInterval = setInterval(() => {
+    sleepTimeRemaining--;
+    updateSleepBadge();
+
+    // Fade out volume in the last 15 seconds
+    if (sleepTimeRemaining <= 15 && sleepTimeRemaining > 0) {
+      audio.volume = Math.max(0, audio.volume - 0.05);
+    }
+
+    if (sleepTimeRemaining <= 0) {
+      clearInterval(sleepTimerInterval);
+      audio.pause();
+      isPlaying = false;
+      updatePlayerUI();
+      sleepBadge.style.display = 'none';
+    }
+  }, 1000);
+
+  closeModal('sleepModal');
+}
+
+function updateSleepBadge() {
+  const m = Math.ceil(sleepTimeRemaining / 60);
+  sleepBadge.textContent = `${m}m`;
+}
+
+// --- Mini Player Toggle ---
+function toggleMiniPlayer() {
+  isMiniMode = !isMiniMode;
+  document.body.classList.toggle('mini-mode', isMiniMode);
+  ipcSend('toggle_mini_player', { mini: isMiniMode });
+}
+
+// --- UI Rendering Functions ---
+function renderTrackList(tracks, targetElementId) {
+  const container = document.getElementById(targetElementId);
+  if (!container) return;
+  container.innerHTML = '';
+
+  if (!tracks || tracks.length === 0) {
+    if (targetElementId === 'myMusicTrackList') {
+      container.innerHTML = `
+        <div style="text-align:center;padding:48px 24px;background:var(--bg-card);border:1px solid var(--border-color);border-radius:16px;margin-top:16px">
+          <div style="width:68px;height:68px;border-radius:50%;background:rgba(39,135,245,0.15);display:inline-flex;align-items:center;justify-content:center;font-size:28px;color:var(--accent);margin-bottom:16px;box-shadow:0 0 20px rgba(39,135,245,0.2)">
+            <i class="fa-solid fa-headphones"></i>
+          </div>
+          <h3 style="font-size:18px;margin-bottom:8px">Аудиозаписи пока не загружены</h3>
+          <p style="font-size:13px;color:var(--text-secondary);max-width:520px;margin:0 auto 20px;line-height:1.5">
+            Текущий токен подключен без доступа к аудиозаписям (VK блокирует обычные веб-токены для музыки).<br>
+            Нажмите кнопку ниже, чтобы войти в 1 клик с музыкальными правами (сервис Маруся от VK), и ваши треки автоматически появятся здесь!
+          </p>
+          <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
+            <button class="btn-primary" onclick="openModal('authModal')">
+              <i class="fa-solid fa-key"></i> Подключить аудиозаписи (Маруся)
+            </button>
+            <button class="btn-ghost" onclick="syncVkMusic()">
+              <i class="fa-solid fa-arrows-rotate"></i> Обновить медиатеку
+            </button>
+          </div>
+        </div>
+      `;
+    } else {
+      container.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-muted)">Список треков пуст</div>';
+    }
+    return;
+  }
+
+  const allowAddVk = targetElementId !== 'myMusicTrackList' && targetElementId !== 'localTrackList';
+
+  tracks.forEach((track, index) => {
+    const isPlayingCurrent = isTrackMatchingCurrent(track);
+    const row = document.createElement('div');
+    row.className = `track-row ${isPlayingCurrent ? 'playing' : ''}`;
+    row.dataset.trackId = track.id !== undefined && track.id !== null ? String(track.id) : '';
+    row.dataset.trackTitle = track.title || '';
+    row.dataset.trackArtist = track.artist || '';
+
+    let rankClass = '';
+    if (index === 0) rankClass = 'track-num-top1';
+    else if (index === 1) rankClass = 'track-num-top2';
+    else if (index === 2) rankClass = 'track-num-top3';
+
+    const canAddToVk = allowAddVk && !track.isRadio && track.owner_id && track.id;
+    const alreadyInMy = canAddToVk && isTrackInMyMusic(track);
+    const coverPlayIcon = isPlayingCurrent && isPlaying ? 'fa-pause' : 'fa-play';
+
+    row.innerHTML = `
+      <div class="track-num ${rankClass}">${index + 1}</div>
+      <div class="track-cover">
+        <img src="${track.cover || ''}" alt="cover" onerror="this.src=getFallbackCover('${escapeXml(track.title)}', '${escapeXml(track.artist)}')">
+        <div class="track-cover-play" title="${isPlayingCurrent && isPlaying ? 'Пауза' : 'Воспроизвести'}">
+          <i class="fa-solid ${coverPlayIcon}"></i>
+        </div>
+      </div>
+      <div class="track-info">
+        <div class="track-title">${escapeHtml(track.title)}</div>
+        <div class="track-artist">${escapeHtml(track.artist)}</div>
+      </div>
+      <div class="track-album">${escapeHtml(track.album || 'Сингл')}</div>
+      <div class="track-duration">${formatTime(track.duration)}</div>
+      <div class="track-actions">
+        ${canAddToVk ? `
+          <button class="track-act-btn btn-add-vk ${alreadyInMy ? 'added' : ''}" title="${alreadyInMy ? 'Уже в Моей музыке VK' : 'Добавить к себе на страницу VK'}">
+            <i class="fa-solid ${alreadyInMy ? 'fa-check' : 'fa-plus'}"></i>
+          </button>` : ''}
+        <button class="track-act-btn btn-fav ${track.liked ? 'liked' : ''}" title="Нравится">
+          <i class="${track.liked ? 'fa-solid' : 'fa-regular'} fa-heart"></i>
+        </button>
+        <button class="track-act-btn btn-dl" title="Скачать MP3">
+          <i class="fa-solid fa-download"></i>
+        </button>
+      </div>
+    `;
+
+    const addVkBtn = row.querySelector('.btn-add-vk');
+    if (addVkBtn) addVkBtn.addEventListener('click', (e) => addToVkPage(e, track, addVkBtn));
+
+    const favBtn = row.querySelector('.btn-fav');
+    if (favBtn) favBtn.addEventListener('click', (e) => toggleFavorite(e, track));
+
+    const dlBtn = row.querySelector('.btn-dl');
+    if (dlBtn) dlBtn.addEventListener('click', (e) => downloadTrack(e, track));
+
+    row.addEventListener('click', (e) => {
+      if (!e.target.closest('.track-act-btn')) {
+        if (isTrackMatchingCurrent(track)) {
+          togglePlay();
+        } else {
+          playTrack(track, tracks);
+        }
+      }
+    });
+
+    container.appendChild(row);
+  });
+}
+
+function isTrackMatchingCurrent(track) {
+  if (!currentTrack || !track) return false;
+  if (
+    track.id !== undefined &&
+    track.id !== null &&
+    String(track.id) !== '' &&
+    currentTrack.id !== undefined &&
+    currentTrack.id !== null &&
+    String(track.id) === String(currentTrack.id)
+  ) {
+    return true;
+  }
+  return track.title === currentTrack.title && track.artist === currentTrack.artist;
+}
+
+function updateActiveRows() {
+  document.querySelectorAll('.track-row').forEach(row => {
+    const id = row.dataset.trackId;
+    const title = row.dataset.trackTitle ?? row.querySelector('.track-title')?.textContent ?? '';
+    const artist = row.dataset.trackArtist ?? row.querySelector('.track-artist')?.textContent ?? '';
+    const isCurrent = isTrackMatchingCurrent({ id, title, artist });
+
+    row.classList.toggle('playing', isCurrent);
+    const playOverlay = row.querySelector('.track-cover-play');
+    const icon = row.querySelector('.track-cover-play i');
+    if (icon) {
+      icon.className = isCurrent && isPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play';
+    }
+    if (playOverlay) {
+      playOverlay.title = isCurrent && isPlaying ? 'Пауза' : 'Воспроизвести';
+    }
+  });
+}
+
+function getStationIconClass(station) {
+  if (!station) return 'fa-solid fa-radio';
+  const idMap = {
+    ep: 'fa-solid fa-bolt',
+    record: 'fa-solid fa-record-vinyl',
+    dfm: 'fa-solid fa-fire',
+    newradio: 'fa-solid fa-star',
+    rusradio: 'fa-solid fa-crown',
+    nashe: 'fa-solid fa-guitar',
+    montecarlo: 'fa-solid fa-martini-glass',
+    energy: 'fa-solid fa-bolt-lightning',
+    likefm: 'fa-solid fa-thumbs-up',
+    hitfm: 'fa-solid fa-trophy',
+    rec_phonk: 'fa-solid fa-car-side',
+    rec_bighits: 'fa-solid fa-chart-line',
+    rec_sd90: 'fa-solid fa-compact-disc',
+    rec_club: 'fa-solid fa-headphones',
+    rec_chill: 'fa-solid fa-couch',
+    rec_gold: 'fa-solid fa-award',
+    rec_80: 'fa-solid fa-cassette-tape',
+    rec_rock: 'fa-solid fa-guitar',
+    rec_trap: 'fa-solid fa-skull',
+    rec_dubstep: 'fa-solid fa-wave-square',
+    rec_hardstyle: 'fa-solid fa-hammer',
+    rec_lofi: 'fa-solid fa-mug-hot',
+    rec_ambient: 'fa-solid fa-cloud-moon',
+    rec_synth: 'fa-solid fa-moon'
+  };
+  if (idMap[station.id]) return idMap[station.id];
+  const genreMap = {
+    top: 'fa-solid fa-fire-flame-curved',
+    club: 'fa-solid fa-bolt',
+    bass: 'fa-solid fa-car',
+    rock: 'fa-solid fa-guitar',
+    chill: 'fa-solid fa-couch',
+    retro: 'fa-solid fa-compact-disc'
+  };
+  return genreMap[station.genre] || 'fa-solid fa-radio';
+}
+
+function renderGenreGrid() {
+  const container = document.getElementById('genreGrid');
+  if (!container) return;
+  container.innerHTML = '';
+  // Featured top stations for Home Screen
+  const featuredIds = ['ep', 'record', 'dfm', 'newradio', 'rusradio', 'nashe', 'rec_phonk', 'rec_bighits', 'montecarlo', 'rec_sd90'];
+  const featured = radioStations.filter(s => featuredIds.includes(s.id));
+
+  featured.forEach(station => {
+    const isStationPlaying = currentTrack && (currentTrack.src === station.src || currentTrack.title === station.title) && isPlaying;
+    const card = document.createElement('div');
+    card.className = `card-item ${isStationPlaying ? 'playing' : ''}`;
+    card.dataset.stationId = station.id;
+
+    card.innerHTML = `
+      <div class="card-art">
+        <img src="${station.cover}" alt="${escapeHtml(station.title)}" onerror="this.onerror=null;this.src=getRadioSvgFallback('${station.id}')">
+        ${stationBadgeHtml(station, isStationPlaying, true)}
+        ${isStationPlaying ? `
+          <div class="card-eq-bars">
+            <div class="card-eq-bar"></div>
+            <div class="card-eq-bar"></div>
+            <div class="card-eq-bar"></div>
+            <div class="card-eq-bar"></div>
+          </div>` : ''}
+        <div class="card-play-btn">
+          <i class="${isStationPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play'}"></i>
+        </div>
+      </div>
+      <div class="card-title">${station.title}</div>
+      <div class="card-subtitle">${station.subtitle}</div>
+    `;
+    card.onclick = () => playStation(station);
+    container.appendChild(card);
+  });
+}
+
+function filterRadio(genre, btn) {
+  currentRadioFilter = genre;
+  document.querySelectorAll('.radio-filter-btn').forEach(b => b.classList.remove('active'));
+  const activeBtn = btn || document.querySelector(`.radio-filter-btn[data-genre="${genre}"]`);
+  if (activeBtn) activeBtn.classList.add('active');
+
+  const titles = {
+    all: `<span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-solid fa-radio"></i></span> Все радиостанции (${radioStations.length})`,
+    top: `<span class="section-icon-badge" style="color:#f59e0b;background:rgba(245,158,11,0.14)"><i class="fa-solid fa-fire"></i></span> Топовые FM радиостанции (${radioStations.filter(s => s.genre === 'top').length})`,
+    club: `<span class="section-icon-badge" style="color:#38bdf8;background:rgba(56,189,248,0.14)"><i class="fa-solid fa-bolt"></i></span> Клуб & EDM потоки (${radioStations.filter(s => s.genre === 'club').length})`,
+    bass: `<span class="section-icon-badge" style="color:#ef4444;background:rgba(239,68,68,0.14)"><i class="fa-solid fa-car"></i></span> Phonk, Trap & D&B (${radioStations.filter(s => s.genre === 'bass').length})`,
+    rock: `<span class="section-icon-badge" style="color:#f97316;background:rgba(249,115,22,0.14)"><i class="fa-solid fa-guitar"></i></span> Рок & Альтернатива (${radioStations.filter(s => s.genre === 'rock').length})`,
+    chill: `<span class="section-icon-badge" style="color:#10b981;background:rgba(16,185,129,0.14)"><i class="fa-solid fa-couch"></i></span> Chill, Lounge & Lo-Fi (${radioStations.filter(s => s.genre === 'chill').length})`,
+    retro: `<span class="section-icon-badge" style="color:#a855f7;background:rgba(168,85,247,0.14)"><i class="fa-solid fa-compact-disc"></i></span> Ретро & Дискотека 90-х (${radioStations.filter(s => s.genre === 'retro').length})`
+  };
+  const titleEl = document.getElementById('radioSectionTitle');
+  if (titleEl && titles[genre]) {
+    titleEl.innerHTML = titles[genre];
+  }
+  renderRadioGrid(genre);
+}
+
+function renderRadioGrid(genre = 'all') {
+  const container = document.getElementById('radioGrid');
+  if (!container) {
+    ipcSend('log', { log: 'renderRadioGrid: #radioGrid element not found in DOM!' });
+    return;
+  }
+  container.innerHTML = '';
+
+  const list = (genre === 'all')
+    ? radioStations
+    : radioStations.filter(s => s.genre === genre);
+
+  list.forEach(station => {
+    const isStationPlaying = currentTrack && (currentTrack.src === station.src || currentTrack.title === station.title) && isPlaying;
+    const card = document.createElement('div');
+    card.className = `card-item ${isStationPlaying ? 'playing' : ''}`;
+    card.dataset.stationId = station.id;
+
+    card.innerHTML = `
+      <div class="card-art">
+        <img src="${station.cover}" alt="${escapeHtml(station.title)}" onerror="this.onerror=null;this.src=getRadioSvgFallback('${station.id}')">
+        ${stationBadgeHtml(station, isStationPlaying, false)}
+        ${isStationPlaying ? `
+          <div class="card-eq-bars">
+            <div class="card-eq-bar"></div>
+            <div class="card-eq-bar"></div>
+            <div class="card-eq-bar"></div>
+            <div class="card-eq-bar"></div>
+          </div>` : ''}
+        <div class="card-play-btn">
+          <i class="${isStationPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play'}"></i>
+        </div>
+      </div>
+      <div class="card-title">${station.title}</div>
+      <div class="card-subtitle">${station.subtitle}</div>
+    `;
+    card.onclick = () => playStation(station);
+    container.appendChild(card);
+  });
+}
+
+function stopActiveRadioPoller() {}
+
+// Navigation Tabs
+let lastActiveTab = 'home';
+function switchTab(tabId) {
+  lastActiveTab = tabId;
+  ipcSend('log', { log: 'switchTab called: ' + tabId });
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  const activeNavItem = document.getElementById(`tab-${tabId}`);
+  if (activeNavItem) activeNavItem.classList.add('active');
+
+  document.querySelectorAll('.view-section').forEach(el => el.classList.remove('active'));
+  const activeSection = document.getElementById(`view-${tabId}`);
+  if (activeSection) activeSection.classList.add('active');
+
+  if (tabId !== 'obs') {
+    clearTimeout(obsPreviewState.timer);
+    const prevIframe = document.getElementById('obsPreviewIframe');
+    if (prevIframe && prevIframe.getAttribute('src') !== 'about:blank') {
+      prevIframe.removeAttribute('srcdoc');
+      prevIframe.src = 'about:blank';
+    }
+  }
+
+  if (tabId === 'radio') {
+    const activeBtn = document.querySelector(`.radio-filter-btn[data-genre="${currentRadioFilter}"]`) || document.querySelector('.radio-filter-btn[data-genre="all"]');
+    filterRadio(currentRadioFilter, activeBtn);
+  } else if (tabId === 'charts') {
+    loadVkCharts(currentChartKind);
+  } else if (tabId === 'home') {
+    renderGenreGrid();
+    loadVkCharts(currentChartKind);
+  } else if (tabId === 'mymusic') {
+    renderTrackList(myMusicTracks, 'myMusicTrackList');
+  } else if (tabId === 'local') {
+    renderTrackList(localTracks, 'localTrackList');
+  } else if (tabId === 'obs') {
+    syncTrackState(null, true);
+    updateObsWidgetUrl();
+  }
+}
+
+// Deprecated switchMode
+function switchMode(mode) {}
+
+// --- OBS Stream Widget Controls & Studio Playground ---
+let currentObsStyle = 'vinyl';
+let currentObsAccent = 'blue';
+let currentObsScale = '100';
+let currentObsBg = 'studio';
+
+const OBS_STYLE_DIMENSIONS = {
+  vinyl: { width: 500, height: 140 },
+  pill: { width: 470, height: 90 },
+  neon: { width: 500, height: 140 },
+  glass: { width: 500, height: 140 },
+  cassette: { width: 490, height: 148 },
+  arcade: { width: 490, height: 142 },
+  spectrum: { width: 530, height: 158 },
+  spotify: { width: 490, height: 132 },
+  apple: { width: 500, height: 140 },
+  ticker: { width: 510, height: 64 },
+};
+
+function setObsStyle(style, el) {
+  currentObsStyle = style;
+  document.querySelectorAll('.obs-style-card').forEach(c => c.classList.remove('active'));
+  if (el) el.classList.add('active');
+  updateObsWidgetUrl();
+}
+
+function setObsAccent(accent, el) {
+  currentObsAccent = accent;
+  document.querySelectorAll('.obs-palette-dot').forEach(d => d.classList.remove('active'));
+  if (el) el.classList.add('active');
+  updateObsWidgetUrl();
+}
+
+function setObsScale(scale, el) {
+  currentObsScale = scale;
+  document.querySelectorAll('.obs-scale-btn').forEach(b => b.classList.remove('active'));
+  if (el) el.classList.add('active');
+  updateObsWidgetUrl();
+}
+
+function setObsPreviewBg(bg, el) {
+  currentObsBg = bg;
+  document.querySelectorAll('.obs-bg-btn').forEach(b => b.classList.remove('active'));
+  if (el) el.classList.add('active');
+
+  const stage = document.getElementById('obsPreviewStage');
+  if (stage) {
+    stage.className = `obs-preview-stage bg-${bg}`;
+  }
+}
+
+function updateObsWidgetUrl() {
+  const hidePausedEl = document.getElementById('obsHidePaused');
+  const showProgressEl = document.getElementById('obsShowProgress');
+  const showEqEl = document.getElementById('obsShowEq');
+
+  const hidePaused = hidePausedEl && hidePausedEl.checked ? '1' : '0';
+  const showProgress = showProgressEl && !showProgressEl.checked ? '0' : '1';
+  const showEq = showEqEl && !showEqEl.checked ? '0' : '1';
+
+  const query = `style=${currentObsStyle}&accent=${currentObsAccent}&scale=${currentObsScale}` +
+    (hidePaused === '1' ? '&hide_paused=1' : '') +
+    (showProgress === '0' ? '&progress=0' : '') +
+    (showEq === '0' ? '&eq=0' : '');
+
+  const url = `http://localhost:37456/widget?${query}`;
+  const previewUrl = `http://127.0.0.1:37456/widget?${query}`;
+
+  const input = document.getElementById('obsUrlInput');
+  if (input) input.value = url;
+
+  // Update iframe size and dimension badges
+  const dims = OBS_STYLE_DIMENSIONS[currentObsStyle] || { width: 500, height: 140 };
+  const scaleMult = (parseInt(currentObsScale, 10) || 100) / 100;
+  const scaledW = Math.round(dims.width * scaleMult);
+  const scaledH = Math.round(dims.height * scaleMult);
+
+  const dimBadge = document.getElementById('obsDimBadge');
+  if (dimBadge) {
+    dimBadge.textContent = `Размер источника в OBS: ${scaledW} × ${scaledH} px`;
+  }
+
+  const guideDims = document.getElementById('obsGuideDimensions');
+  if (guideDims) {
+    guideDims.textContent = `Ширина: ${scaledW} px, Высота: ${scaledH} px`;
+  }
+
+  const iframe = document.getElementById('obsPreviewIframe');
+  if (iframe) {
+    iframe.style.width = `${scaledW}px`;
+    iframe.style.height = `${scaledH}px`;
+    iframe.style.maxWidth = 'none';
+    iframe.style.flexShrink = '0';
+    loadObsPreview(previewUrl, query);
+  }
+}
+
+// --- Reliable OBS preview loading (handshake + retries + inline fallback) ---
+const obsPreviewState = { ready: false, attempt: 0, timer: null, token: 0, previewUrl: '', query: '' };
+
+window.addEventListener('message', (e) => {
+  const d = e && e.data;
+  if (d && d.type === 'mex-widget-ready') {
+    obsPreviewState.ready = true;
+    clearTimeout(obsPreviewState.timer);
+    setObsPreviewStatus('');
+  }
+});
+
+function setObsPreviewStatus(html) {
+  const stage = document.getElementById('obsPreviewStage');
+  if (!stage) return;
+  let el = document.getElementById('obsPreviewStatus');
+  if (!html) {
+    if (el) el.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'obsPreviewStatus';
+    el.className = 'obs-preview-status';
+    stage.appendChild(el);
+  }
+  el.innerHTML = html;
+}
+
+function loadObsPreview(previewUrl, query) {
+  const st = obsPreviewState;
+  clearTimeout(st.timer);
+  st.ready = false;
+  st.attempt = 0;
+  st.previewUrl = previewUrl;
+  st.query = query;
+  st.token++;
+  tryObsPreview(st.token);
+}
+
+function tryObsPreview(token) {
+  const st = obsPreviewState;
+  const iframe = document.getElementById('obsPreviewIframe');
+  if (!iframe || token !== st.token) return;
+  st.attempt++;
+  if (st.attempt <= 3) {
+    iframe.removeAttribute('srcdoc');
+    iframe.src = st.attempt === 1 ? st.previewUrl : `${st.previewUrl}&_=${Date.now()}`;
+  } else {
+    loadObsPreviewInline(token);
+  }
+  if (st.attempt > 1) setObsPreviewStatus('<i class="fa-solid fa-circle-notch fa-spin"></i> Подключение к виджету…');
+  st.timer = setTimeout(() => {
+    if (token !== st.token || st.ready) return;
+    if (st.attempt >= 6) {
+      reportObsPreviewFailure();
+    } else {
+      tryObsPreview(token);
+    }
+  }, st.attempt === 1 ? 2500 : 2000);
+}
+
+function loadObsPreviewInline(token) {
+  const st = obsPreviewState;
+  const iframe = document.getElementById('obsPreviewIframe');
+  if (!iframe) return;
+  fetch(st.previewUrl, { cache: 'no-store' })
+    .then(r => r.text())
+    .then(html => {
+      if (token !== st.token) return;
+      const patched = html
+        .replace('window.location.search', JSON.stringify('?' + st.query))
+        .replace('<head>', '<head><base href="http://127.0.0.1:37456/">');
+      iframe.removeAttribute('src');
+      iframe.srcdoc = patched;
+    })
+    .catch(err => ipcSend('log', { log: `OBS preview inline fetch failed: ${err && err.message}` }));
+}
+
+function reportObsPreviewFailure() {
+  fetch('http://127.0.0.1:37456/api/health', { cache: 'no-store' })
+    .then(r => (r.ok ? 'ok' : 'bad'))
+    .catch(() => 'down')
+    .then(state => {
+      ipcSend('log', { log: `OBS preview failed after retries, health=${state}, url=${obsPreviewState.previewUrl}` });
+      const msg = state === 'down'
+        ? 'Сервер виджетов (порт 37456) не отвечает. Перезапустите Mex Player.'
+        : 'Не удалось отобразить предпросмотр. Скопируйте ссылку и откройте её в OBS или браузере.';
+      setObsPreviewStatus(`<i class="fa-solid fa-triangle-exclamation"></i> ${msg} <button class="obs-preview-retry" onclick="updateObsWidgetUrl()">Повторить</button>`);
+    });
+}
+
+function copyObsUrl() {
+  const input = document.getElementById('obsUrlInput');
+  if (!input) return;
+  input.select();
+  const markCopied = () => {
+    showToast('Ссылка на виджет скопирована в буфер!', 'fa-solid fa-check');
+    const btn = document.getElementById('btnCopyObsUrl');
+    if (btn) {
+      btn.innerHTML = '<i class="fa-solid fa-check"></i> Скопировано!';
+      setTimeout(() => { btn.innerHTML = '<i class="fa-solid fa-copy"></i> Скопировать'; }, 2000);
+    }
+  };
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(input.value).then(markCopied).catch(() => {
+      document.execCommand('copy');
+      markCopied();
+    });
+  } else {
+    document.execCommand('copy');
+    markCopied();
+  }
+}
+
+// --- VK Charts, VK Search & Add to VK Page ---
+let vkChartCache = {};
+let vkChartTracks = [];
+let currentChartKind = 'top100';
+let vkSearchTracks = [];
+let vkSearchTimer = null;
+let vkSearchSeq = 0;
+
+function mapVkApiTrack(t, idx) {
+  const title = t.title || 'Трек';
+  const artist = t.artist || 'Исполнитель';
+  const albumTitle = typeof t.album === 'string'
+    ? t.album
+    : ((t.album && t.album.title) ? t.album.title : 'VK Музыка');
+  const rawCover = t.cover || (t.album && t.album.thumb && (t.album.thumb.photo_300 || t.album.thumb.photo_68)) || '';
+  return {
+    id: t.id || `vk-${idx}`,
+    owner_id: t.owner_id || null,
+    title,
+    artist,
+    album: albumTitle,
+    duration: t.duration || 180,
+    cover: rawCover || getFallbackCover(title, artist),
+    src: t.url || '',
+    liked: favoriteTracks.some(f => f.id === t.id || (f.title === title && f.artist === artist))
+  };
+}
+
+function isTrackInMyMusic(track) {
+  if (!track) return false;
+  const tTitle = (track.title || '').trim().toLowerCase();
+  const tArtist = (track.artist || '').trim().toLowerCase();
+  return myMusicTracks.some(m =>
+    (track.id && m.id === track.id) ||
+    (tTitle && m.title && m.title.trim().toLowerCase() === tTitle &&
+     (m.artist || '').trim().toLowerCase() === tArtist)
+  );
+}
+
+function switchChartKind(kind, btn) {
+  currentChartKind = kind;
+  document.querySelectorAll('.chart-filter-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.chart === kind);
+  });
+  const chartTitles = {
+    top100: 'Чарт VK Музыки • Россия Топ-100',
+    sng: 'Чарт VK Музыки • СНГ Топ-100',
+    new: 'Чарт VK Музыки • Новинки VK',
+    popular: 'Чарт VK Музыки • Популярное'
+  };
+  const titleEl = document.getElementById('vkChartSectionTitle');
+  if (titleEl) {
+    titleEl.innerHTML = `<span class="section-icon-badge" style="color:#f59e0b;background:rgba(245,158,11,0.14)"><i class="fa-solid fa-trophy"></i></span> ${chartTitles[kind] || chartTitles.top100}`;
+  }
+  loadVkCharts(kind);
+}
+
+function playVkChart() {
+  if (vkChartTracks.length > 0) {
+    playTrack(vkChartTracks[0], vkChartTracks);
+  } else {
+    showToast('Чарт ещё загружается или требуется вход в VK', 'fa-solid fa-circle-info');
+  }
+}
+
+async function loadVkCharts(kind = currentChartKind, forceRefresh = false, retryCount = 0) {
+  const homeList = document.getElementById('homeChartTrackList');
+  const fullList = document.getElementById('vkChartsTrackList');
+  const countBadge = document.getElementById('chartsCount');
+
+  if (!forceRefresh && Array.isArray(vkChartCache[kind]) && vkChartCache[kind].length > 0) {
+    vkChartTracks = vkChartCache[kind];
+    if (countBadge) countBadge.textContent = vkChartTracks.length;
+    if (homeList) renderTrackList(vkChartTracks.slice(0, 20), 'homeChartTrackList');
+    if (fullList) renderTrackList(vkChartTracks, 'vkChartsTrackList');
+    return;
+  }
+
+  const loadingHtml = '<div class="chart-loading-box"><i class="fa-solid fa-spinner fa-spin" style="color:var(--accent)"></i> Загружаем актуальный чарт VK Музыки...</div>';
+  if (homeList && !homeList.children.length) homeList.innerHTML = loadingHtml;
+  if (fullList && !fullList.children.length) fullList.innerHTML = loadingHtml;
+
+  try {
+    const res = await fetch(`http://127.0.0.1:37456/api/vk_charts?kind=${encodeURIComponent(kind)}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data && data.ok && Array.isArray(data.tracks) && data.tracks.length > 0) {
+      const mapped = data.tracks.map(mapVkApiTrack);
+      vkChartCache[kind] = mapped;
+      vkChartTracks = mapped;
+      if (countBadge) countBadge.textContent = mapped.length;
+      if (homeList) renderTrackList(mapped.slice(0, 20), 'homeChartTrackList');
+      if (fullList) renderTrackList(mapped, 'vkChartsTrackList');
+      return;
+    }
+
+    if (data && data.error === 'network' && retryCount < 1) {
+      await new Promise(r => setTimeout(r, 400));
+      return loadVkCharts(kind, forceRefresh, retryCount + 1);
+    }
+
+    const authHtml = `
+      <div style="text-align:center;padding:32px 20px;background:var(--bg-card);border:1px solid var(--border-color);border-radius:14px">
+        <p style="font-size:13.5px;color:var(--text-secondary);margin-bottom:14px">
+          Подключите аккаунт VK (с правами на аудиозаписи), чтобы загрузить актуальные Топ-100 чарты и поиск музыки ВКонтакте.
+        </p>
+        <button class="btn-primary" onclick="openModal('authModal')">
+          <i class="fa-brands fa-vk"></i> Войти через VK ID
+        </button>
+      </div>`;
+    if (homeList) homeList.innerHTML = authHtml;
+    if (fullList) fullList.innerHTML = authHtml;
+  } catch (err) {
+    if (retryCount < 1) {
+      await new Promise(r => setTimeout(r, 400));
+      return loadVkCharts(kind, forceRefresh, retryCount + 1);
+    }
+    const errHtml = `
+      <div class="chart-loading-box" style="flex-direction:column;gap:10px">
+        <span>Не удалось подключиться к серверам VK. Проверьте соединение и повторите.</span>
+        <button class="btn-ghost" onclick="loadVkCharts('${kind}', true)"><i class="fa-solid fa-arrows-rotate"></i> Повторить</button>
+      </div>`;
+    if (homeList) homeList.innerHTML = errHtml;
+    if (fullList) fullList.innerHTML = errHtml;
+  }
+}
+
+async function addToVkPage(e, track, btnEl) {
+  if (e) e.stopPropagation();
+  if (!track || !track.id || !track.owner_id) {
+    showToast('Этот трек нельзя добавить на страницу VK', 'fa-solid fa-triangle-exclamation');
+    return;
+  }
+  if (isTrackInMyMusic(track)) {
+    showToast(`«${track.title}» уже есть у вас на странице VK`, 'fa-solid fa-check');
+    return;
+  }
+
+  const origHtml = btnEl ? btnEl.innerHTML : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+  }
+
+  try {
+    const res = await fetch('http://127.0.0.1:37456/api/vk_add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        audio_id: track.id,
+        owner_id: track.owner_id,
+        track: {
+          id: track.id,
+          owner_id: track.owner_id,
+          title: track.title,
+          artist: track.artist,
+          duration: track.duration,
+          url: track.src,
+          album: { title: track.album || 'VK Музыка', thumb: track.cover ? { photo_300: track.cover } : undefined }
+        }
+      })
+    });
+    const data = await res.json();
+    if (data && data.ok) {
+      const addedTrack = {
+        ...track,
+        id: data.new_id || track.id,
+        owner_id: (currentSession && currentSession.user_id) ? currentSession.user_id : track.owner_id,
+        liked: true
+      };
+      myMusicTracks.unshift(addedTrack);
+      saveMyMusic();
+
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.classList.add('added');
+        btnEl.title = 'Уже в Моей музыке VK';
+        btnEl.innerHTML = '<i class="fa-solid fa-check"></i>';
+      }
+      updatePlayerUI();
+      showToast(`✓ «${track.artist} — ${track.title}» добавлен на вашу страницу VK!`, 'fa-solid fa-circle-check', true);
+    } else {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.innerHTML = origHtml;
+      }
+      if (data && data.error === 'auth_required') {
+        showToast('Авторизуйтесь в VK ID с доступом к аудиозаписям', 'fa-solid fa-key');
+        openModal('authModal');
+      } else {
+        showToast(`Не удалось добавить трек в VK (${(data && data.error) || 'ошибка'})`, 'fa-solid fa-triangle-exclamation');
+      }
+    }
+  } catch (err) {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.innerHTML = origHtml;
+    }
+    showToast('Ошибка сети при добавлении трека в VK', 'fa-solid fa-triangle-exclamation');
+  }
+}
+
+function addCurrentToVkPage() {
+  if (!currentTrack) return;
+  const btn = document.getElementById('btnAddCurrentVk');
+  addToVkPage(null, currentTrack, btn);
+}
+
+async function runVkSearch(query, retryCount = 0) {
+  const seq = retryCount === 0 ? ++vkSearchSeq : vkSearchSeq;
+  const vkList = document.getElementById('vkSearchTrackList');
+  const vkCount = document.getElementById('vkSearchCount');
+  if (!vkList) return;
+
+  if (retryCount === 0) {
+    vkList.innerHTML = '<div class="chart-loading-box"><i class="fa-solid fa-spinner fa-spin" style="color:var(--accent)"></i> Ищем музыку в ВКонтакте...</div>';
+    if (vkCount) vkCount.textContent = '';
+  }
+
+  try {
+    const res = await fetch(`http://127.0.0.1:37456/api/vk_search?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (seq !== vkSearchSeq) return; // stale response
+
+    if (data && data.ok && Array.isArray(data.tracks)) {
+      vkSearchTracks = data.tracks.map(mapVkApiTrack);
+      if (vkCount) vkCount.textContent = `(${vkSearchTracks.length})`;
+      if (vkSearchTracks.length > 0) {
+        renderTrackList(vkSearchTracks, 'vkSearchTrackList');
+      } else {
+        vkList.innerHTML = '<div style="text-align:center;padding:28px;color:var(--text-muted)">По вашему запросу в VK ничего не найдено</div>';
+      }
+    } else if (data && data.error === 'auth_required') {
+      vkList.innerHTML = `
+        <div style="text-align:center;padding:24px;background:var(--bg-card);border:1px solid var(--border-color);border-radius:14px">
+          <p style="font-size:13px;color:var(--text-secondary);margin-bottom:12px">Войдите через VK ID, чтобы искать любые треки в базе ВКонтакте и добавлять их к себе.</p>
+          <button class="btn-primary" onclick="openModal('authModal')"><i class="fa-brands fa-vk"></i> Войти в VK</button>
+        </div>`;
+    } else if (data && data.error === 'network' && retryCount < 1) {
+      await new Promise(r => setTimeout(r, 350));
+      if (seq === vkSearchSeq) return runVkSearch(query, retryCount + 1);
+    } else {
+      const safeQuery = escapeXml(query);
+      vkList.innerHTML = `
+        <div style="text-align:center;padding:24px;color:var(--text-muted)">
+          <p style="margin-bottom:10px">Не удалось выполнить поиск в VK${data && data.error ? ` (${escapeHtml(data.error)})` : ''}</p>
+          <button class="btn-ghost" onclick="runVkSearch('${safeQuery}')"><i class="fa-solid fa-arrows-rotate"></i> Повторить</button>
+        </div>`;
+    }
+  } catch (err) {
+    if (seq !== vkSearchSeq) return;
+    if (retryCount < 1) {
+      await new Promise(r => setTimeout(r, 350));
+      if (seq === vkSearchSeq) return runVkSearch(query, retryCount + 1);
+    }
+    const safeQuery = escapeXml(query);
+    vkList.innerHTML = `
+      <div style="text-align:center;padding:24px;color:var(--text-muted)">
+        <p style="margin-bottom:10px">Ошибка соединения при поиске в VK</p>
+        <button class="btn-ghost" onclick="runVkSearch('${safeQuery}')"><i class="fa-solid fa-arrows-rotate"></i> Повторить</button>
+      </div>`;
+  }
+}
+
+// Search
+function handleSearch(query, immediate = false) {
+  const clearBtn = document.getElementById('searchClear');
+  if (clearBtn) clearBtn.style.display = query ? 'block' : 'none';
+
+  if (!query.trim()) {
+    clearTimeout(vkSearchTimer);
+    vkSearchSeq++;
+    document.getElementById('view-search').classList.remove('active');
+    switchTab(lastActiveTab || 'home');
+    return;
+  }
+
+  document.querySelectorAll('.view-section').forEach(el => el.classList.remove('active'));
+  document.getElementById('view-search').classList.add('active');
+
+  const q = query.trim().toLowerCase();
+  const radioAsTracks = radioStations.map(s => ({
+    id: `radio-${s.id}`,
+    stationId: s.id,
+    stationTitle: s.title,
+    title: s.title,
+    artist: `📻 ${s.subtitle}`,
+    album: "Прямой эфир",
+    cover: s.cover,
+    duration: 0,
+    src: s.src,
+    isRadio: true
+  }));
+  const allLocal = [...vkChartTracks, ...myMusicTracks, ...localTracks, ...radioAsTracks];
+  const seen = new Set();
+  const results = allLocal.filter(t => {
+    const key = `${t.id || ''}|${(t.title || '').toLowerCase()}|${(t.artist || '').toLowerCase()}`;
+    if (seen.has(key)) return false;
+    const matched = (t.title && t.title.toLowerCase().includes(q)) || (t.artist && t.artist.toLowerCase().includes(q));
+    if (matched) seen.add(key);
+    return matched;
+  });
+
+  document.getElementById('searchHeader').textContent = `Результаты поиска для «${query.trim()}»`;
+  renderTrackList(results, 'searchTrackList');
+
+  clearTimeout(vkSearchTimer);
+  if (query.trim().length >= 2) {
+    if (immediate) {
+      runVkSearch(query.trim());
+    } else {
+      const vkList = document.getElementById('vkSearchTrackList');
+      if (vkList) {
+        vkList.innerHTML = '<div class="chart-loading-box"><i class="fa-solid fa-spinner fa-spin" style="color:var(--accent)"></i> Ищем музыку в ВКонтакте...</div>';
+      }
+      vkSearchTimer = setTimeout(() => runVkSearch(query.trim()), 380);
+    }
+  }
+}
+
+function clearSearch() {
+  const input = document.getElementById('searchInput');
+  input.value = '';
+  handleSearch('');
+}
+
+// Favorites & Library management
+function toggleFavorite(e, track) {
+  if (e) e.stopPropagation();
+  const index = favoriteTracks.findIndex(t => t.id === track.id || (t.title === track.title && t.artist === track.artist));
+  if (index >= 0) {
+    favoriteTracks.splice(index, 1);
+  } else {
+    favoriteTracks.push({ ...track, liked: true });
+  }
+  saveFavorites();
+  updatePlayerUI();
+  updateBadgeCounts();
+
+  // Refresh active track rows if needed
+  updateActiveRows();
+}
+
+function toggleCurrentFavorite() {
+  if (currentTrack) {
+    toggleFavorite(null, currentTrack);
+  }
+}
+
+function saveFavorites() {
+  safeStorage.setItem('vk_favorites', JSON.stringify(favoriteTracks));
+  updateBadgeCounts();
+}
+
+function saveMyMusic() {
+  safeStorage.setItem('vk_my_music', JSON.stringify(myMusicTracks));
+  updateBadgeCounts();
+}
+
+function updateBadgeCounts() {
+  const mm = document.getElementById('myMusicCount');
+  if (mm) mm.textContent = myMusicTracks.length;
+}
+
+function playMix() {
+  const pool = vkChartTracks.length > 0 ? vkChartTracks : myMusicTracks;
+  if (pool.length > 0) {
+    playTrack(pool[Math.floor(Math.random() * pool.length)], pool);
+  }
+}
+
+function playAll(tracks) {
+  if (tracks.length > 0) {
+    playTrack(tracks[0], tracks);
+  }
+}
+
+// Download Track
+function downloadTrack(e, track) {
+  if (e) e.stopPropagation();
+  const a = document.createElement('a');
+  a.href = track.src;
+  a.download = `${track.artist} - ${track.title}.mp3`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+
+  // Notify backend for native file download
+  ipcSend('save_track', { title: track.title, artist: track.artist, url: track.src });
+}
+
+function downloadCurrentTrack() {
+  if (currentTrack) {
+    downloadTrack(null, currentTrack);
+  }
+}
+
+// Local Music Scan via local HTTP / IPC
+function scanLocalMusic() {
+  ipcSend('get_local_music');
+  showToast("Сканируем папку «Музыка»...", "fa-solid fa-arrows-rotate");
+  fetch('http://127.0.0.1:37456/api/local_music')
+    .then(r => r.json())
+    .then(data => {
+      if (data && data.tracks) {
+        window.onCoreMessage(data);
+        showToast(`Найдено ${data.tracks.length} локальных аудиофайлов!`, 'fa-solid fa-circle-check');
+      }
+    })
+    .catch(() => {});
+}
+
+// Toast Notification System
+function showToast(message, icon = 'fa-solid fa-circle-check', force = false) {
+  if (!force && typeof appSettings !== 'undefined' && appSettings.toasts === false) return;
+  const container = document.getElementById('toastContainer');
+  if (!container) return;
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.innerHTML = `<i class="${icon}"></i> <span>${message}</span>`;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.animation = 'toastOut 0.3s forwards';
+    setTimeout(() => toast.remove(), 300);
+  }, 3000);
+}
+
+// Current VK Session
+let currentSession = null;
+
+function applySession(session) {
+  currentSession = session;
+  if (!session || !session.token || !session.connected) {
+    // Reset to disconnected
+    const un = document.getElementById('userName');
+    if (un) un.textContent = "Вход через VK ID";
+    const ust = document.getElementById('userStatusText');
+    if (ust) ust.textContent = "Подключить";
+    const ua = document.getElementById('userAvatar');
+    if (ua) ua.innerHTML = '<i class="fa-brands fa-vk"></i>';
+    const dot = document.querySelector('.user-profile .status-dot');
+    if (dot) dot.style.background = "var(--text-muted)";
+    const statusBox = document.getElementById('authStatusBox');
+    if (statusBox) statusBox.style.display = 'none';
+    const btnSave = document.getElementById('btnSaveVkToken');
+    if (btnSave) {
+      btnSave.innerHTML = '<i class="fa-solid fa-check" style="margin-right:6px"></i> Сохранить токен';
+      btnSave.style.background = "";
+    }
+    return;
+  }
+
+  const fullName = session.full_name || (session.user_id ? `VK ID: ${session.user_id}` : "VK ID Активен");
+  const un = document.getElementById('userName');
+  if (un) un.textContent = fullName;
+  const ust = document.getElementById('userStatusText');
+  if (ust) ust.textContent = "Подключен";
+  const dot = document.querySelector('.user-profile .status-dot');
+  if (dot) dot.style.background = "#2ed573";
+  const ua = document.getElementById('userAvatar');
+  if (ua) {
+    if (session.photo_100) {
+      ua.innerHTML = `<img src="${session.photo_100}" alt="avatar" style="width:100%;height:100%;border-radius:50%;object-fit:cover;">`;
+    } else {
+      ua.innerHTML = '<i class="fa-brands fa-vk" style="color:#2ed573"></i>';
+    }
+  }
+
+  // Update Discord Preview user info
+  const dUser = document.getElementById('discordUsername');
+  if (dUser) dUser.textContent = fullName;
+  const dAvatar = document.getElementById('discordAvatar');
+  if (dAvatar && session.photo_100) {
+    dAvatar.innerHTML = `<img src="${session.photo_100}" alt="avatar" style="width:100%;height:100%;border-radius:50%;object-fit:cover;">`;
+  }
+
+  // Auth modal elements
+  const statusBox = document.getElementById('authStatusBox');
+  const statusName = document.getElementById('authStatusName');
+  const statusAvatar = document.getElementById('authStatusAvatar');
+  const statusDetail = document.getElementById('authStatusDetail');
+  if (statusBox) statusBox.style.display = 'block';
+  if (statusName) statusName.textContent = fullName;
+  if (statusDetail) {
+    statusDetail.textContent = session.user_id ? `ID: ${session.user_id} • Токен сохранен и активен` : 'Токен сохранен и активен';
+  }
+  if (statusAvatar) {
+    if (session.photo_100) {
+      statusAvatar.innerHTML = `<img src="${session.photo_100}" alt="avatar" style="width:100%;height:100%;border-radius:50%;object-fit:cover;">`;
+    } else {
+      statusAvatar.innerHTML = '<i class="fa-brands fa-vk"></i>';
+    }
+  }
+
+  const tokenInput = document.getElementById('vkTokenInput');
+  if (tokenInput && (!tokenInput.value || tokenInput.value === session.token)) {
+    tokenInput.value = session.token;
+  }
+
+  const btnSave = document.getElementById('btnSaveVkToken');
+  if (btnSave) {
+    btnSave.innerHTML = '<i class="fa-solid fa-circle-check" style="margin-right:6px"></i> Токен сохранен и активен';
+    btnSave.style.background = "linear-gradient(135deg, #2ed573, #10ac84)";
+  }
+
+  // Update audio tracks if present in session
+  if (session.tracks && Array.isArray(session.tracks) && session.tracks.length > 0) {
+    myMusicTracks = session.tracks.map((t, idx) => mapVkApiTrack(t, idx));
+    saveMyMusic();
+    renderTrackList(myMusicTracks, 'myMusicTrackList');
+    showToast(`Загружено ${myMusicTracks.length} аудиозаписей из VK!`, 'fa-solid fa-cloud-arrow-down');
+  } else if (session.connected) {
+    renderTrackList(myMusicTracks, 'myMusicTrackList');
+  }
+
+  // Refresh live VK charts when session connects
+  if (session.connected && Object.keys(vkChartCache).length === 0) {
+    loadVkCharts(currentChartKind);
+  }
+}
+
+function syncVkMusic() {
+  if (!currentSession || !currentSession.connected || !currentSession.token) {
+    showToast("Сначала войдите через VK ID в окне авторизации!", "fa-solid fa-key");
+    openModal('authModal');
+    return;
+  }
+  showToast("Запрашиваем аудиозаписи из VK...", "fa-solid fa-arrows-rotate");
+  ipcSend('fetch_vk_tracks');
+  fetch('http://127.0.0.1:37456/api/fetch_vk_tracks', { method: 'POST' }).then(() => {
+    setTimeout(loadSavedSession, 2000);
+  }).catch(() => {});
+}
+
+// Receive messages from audio core backend
+window.onCoreMessage = function(msg) {
+  try {
+    const data = typeof msg === 'string' ? JSON.parse(msg) : msg;
+    if (data.type === 'local_music_result') {
+      localTracks = data.tracks.map((t, idx) => ({
+        id: `local-${idx}`,
+        title: t.title || t.name,
+        artist: t.artist || "Локальный файл",
+        album: "Компьютер",
+        duration: t.duration || 180,
+        cover: getFallbackCover(t.title || t.name, t.artist || "Компьютер"),
+        src: t.path,
+        liked: false
+      }));
+      renderTrackList(localTracks, 'localTrackList');
+    } else if (data.type === 'vk_session_updated') {
+      applySession(data.session);
+    } else if (data.type === 'discord_status') {
+      if (typeof window.onDiscordStatus === 'function') {
+        window.onDiscordStatus(data.connected);
+      }
+    } else if (data.type === 'window_maximize_change') {
+      const btn = document.querySelector('.win-btn[onclick*="maximize"] i');
+      if (btn) {
+        btn.className = data.isMaximized ? 'fa-regular fa-clone' : 'fa-regular fa-square';
+      }
+    }
+  } catch (err) {
+    console.error('Error handling core message:', err);
+  }
+};
+
+// Handle Local File Upload
+function handleFileSelect(e) {
+  const files = e.target.files;
+  if (!files || files.length === 0) return;
+
+  for (let file of files) {
+    const objectUrl = URL.createObjectURL(file);
+    const nameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+    let artist = "Локальный трек";
+    let title = nameWithoutExt;
+
+    if (nameWithoutExt.includes(" - ")) {
+      const parts = nameWithoutExt.split(" - ");
+      artist = parts[0].trim();
+      title = parts.slice(1).join(" - ").trim();
+    }
+
+    localTracks.unshift({
+      id: `local-${Date.now()}-${Math.random()}`,
+      title: title,
+      artist: artist,
+      album: "Компьютер",
+      duration: 180,
+      cover: getFallbackCover(title, artist),
+      src: objectUrl,
+      liked: false
+    });
+  }
+
+  renderTrackList(localTracks, 'localTrackList');
+  if (localTracks.length > 0) {
+    playTrack(localTracks[0], localTracks);
+  }
+}
+
+// Drag & Drop Setup for Dropzone
+document.addEventListener('DOMContentLoaded', () => {
+  const dropzone = document.getElementById('dropzone');
+  if (dropzone) {
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('dragover');
+    });
+    dropzone.addEventListener('dragleave', () => {
+      dropzone.classList.remove('dragover');
+    });
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        handleFileSelect({ target: { files: e.dataTransfer.files } });
+      }
+    });
+  }
+});
+
+// Modals
+function openModal(id) {
+  const modal = document.getElementById(id);
+  if (modal) modal.classList.add('active');
+}
+
+function closeModal(id) {
+  const modal = document.getElementById(id);
+  if (modal) modal.classList.remove('active');
+}
+
+function addCustomTrack() {
+  const titleEl = document.getElementById('customTrackTitle');
+  const artistEl = document.getElementById('customTrackArtist');
+  const urlEl = document.getElementById('customTrackUrl');
+
+  const title = titleEl ? titleEl.value.trim() : '';
+  const url = urlEl ? urlEl.value.trim() : '';
+  const artist = (artistEl ? artistEl.value.trim() : '') || 'Mex Player';
+
+  if (!url) {
+    showToast('Укажите прямую ссылку на аудиофайл или поток', 'fa-solid fa-triangle-exclamation');
+    return;
+  }
+
+  const newTrack = {
+    id: `custom-${Date.now()}`,
+    title: title || 'Пользовательский трек',
+    artist: artist,
+    album: 'Моя коллекция',
+    duration: url.includes('.mp3') || url.includes('.wav') || url.includes('.flac') ? 180 : 0,
+    cover: getFallbackCover(title || 'Mex Player', artist),
+    src: url,
+    liked: true
+  };
+
+  myMusicTracks.unshift(newTrack);
+  saveMyMusic();
+  renderTrackList(myMusicTracks, 'myMusicTrackList');
+  if (titleEl) titleEl.value = '';
+  if (artistEl) artistEl.value = '';
+  if (urlEl) urlEl.value = '';
+  closeModal('addTrackModal');
+  playTrack(newTrack, myMusicTracks);
+  showToast(`Трек «${newTrack.title}» добавлен и запущен!`, 'fa-solid fa-circle-check');
+}
+
+function closeModalOnBackdrop(e, id) {
+  if (e.target.id === id) {
+    closeModal(id);
+  }
+}
+
+// VK Token Save
+function saveVkToken() {
+  const tokenInput = document.getElementById('vkTokenInput');
+  let val = tokenInput ? tokenInput.value.trim() : '';
+  if (!val) {
+    showToast("Пожалуйста, вставьте токен или ссылку VK", "fa-solid fa-triangle-exclamation");
+    return;
+  }
+
+  let token = val;
+  let userId = null;
+
+  // Extract from full URL: https://oauth.vk.ru/blank.html#access_token=...&expires_in=...&user_id=...
+  if (val.includes('access_token=')) {
+    const match = val.match(/access_token=([^&]+)/);
+    if (match && match[1]) {
+      token = match[1];
+    }
+  }
+  if (val.includes('user_id=')) {
+    const userMatch = val.match(/user_id=([^&#]+)/);
+    if (userMatch && userMatch[1]) {
+      userId = userMatch[1];
+    }
+  }
+
+  // Update button state immediately
+  const btnSave = document.getElementById('btnSaveVkToken');
+  if (btnSave) {
+    btnSave.innerHTML = '<i class="fa-solid fa-check" style="margin-right:6px"></i> ✓ Токен сохранен!';
+    btnSave.style.background = 'linear-gradient(135deg, #2ed573, #10ac84)';
+  }
+
+  // Immediate optimistic update so user sees instant feedback
+  applySession({
+    token: token,
+    user_id: userId,
+    full_name: userId ? `VK ID: ${userId}` : "VK ID Активен",
+    connected: true,
+    tracks: myMusicTracks
+  });
+
+  // Persist vk_session.json & vk_token.txt and fetch VK profile & tracks
+  ipcSend('save_token', { token: val, user_id: userId });
+  fetch('http://127.0.0.1:37456/api/save_token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: val, user_id: userId })
+  }).then(() => {
+    setTimeout(loadSavedSession, 1500);
+  }).catch(() => {});
+
+  showToast("✓ Токен успешно сохранен и подключен!");
+
+  // Smoothly close modal after successful save
+  setTimeout(() => {
+    closeModal('authModal');
+  }, 650);
+}
+
+function disconnectVk() {
+  if (confirm("Вы уверены, что хотите отключить токен VK?")) {
+    applySession(null);
+    ipcSend('disconnect_vk');
+    fetch('http://127.0.0.1:37456/api/disconnect_vk', { method: 'POST' }).catch(() => {});
+    showToast("Аккаунт VK отключен", "fa-solid fa-circle-info");
+  }
+}
+
+// Keyboard Shortcuts
+window.addEventListener('keydown', (e) => {
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+
+  if (e.code === 'Space') {
+    e.preventDefault();
+    togglePlay();
+  } else if (e.code === 'ArrowRight' && e.ctrlKey) {
+    nextTrack();
+  } else if (e.code === 'ArrowLeft' && e.ctrlKey) {
+    prevTrack();
+  } else if (e.code === 'ArrowRight') {
+    if (audio.duration && isFinite(audio.duration) && !(currentTrack && currentTrack.isRadio)) {
+      audio.currentTime = Math.min(audio.duration, audio.currentTime + 5);
+    }
+  } else if (e.code === 'ArrowLeft') {
+    if (audio.duration && isFinite(audio.duration) && !(currentTrack && currentTrack.isRadio)) {
+      audio.currentTime = Math.max(0, audio.currentTime - 5);
+    }
+  } else if (e.code === 'ArrowUp') {
+    e.preventDefault();
+    setVolume(Math.min(100, Math.round(audio.volume * 100) + 5));
+  } else if (e.code === 'ArrowDown') {
+    e.preventDefault();
+    setVolume(Math.max(0, Math.round(audio.volume * 100) - 5));
+  } else if (e.code === 'KeyM') {
+    toggleMute();
+  } else if (e.code === 'KeyF') {
+    toggleMiniPlayer();
+  } else if (e.code === 'Escape') {
+    toggleNowPlayingView(false);
+    toggleQueueDrawer(false);
+  }
+});
+
+// Discord Rich Presence & Async Session Loading
+async function loadSavedSession() {
+  try {
+    const res = await fetch('http://127.0.0.1:37456/api/session');
+    if (res.ok) {
+      const data = await res.json();
+      if (data && (data.token || data.connected)) {
+        applySession(data);
+      }
+    }
+  } catch (e) {
+    console.warn('loadSavedSession error:', e);
+  }
+}
+window.loadSavedSession = loadSavedSession;
+
+function toggleDiscordRpc(enabled) {
+  ipcSend('toggle_discord_rpc', { enabled });
+  showToast(enabled ? "Discord статус включен" : "Discord статус отключен", "fa-brands fa-discord");
+}
+
+function saveDiscordClientId() {
+  const inp = document.getElementById('discordClientIdInput');
+  const val = inp ? inp.value.trim() : '';
+  if (val) {
+    ipcSend('set_discord_client_id', { client_id: val });
+    showToast("ID приложения Discord сохранен!", "fa-solid fa-floppy-disk");
+  }
+}
+
+function resetDiscordClientId() {
+  const inp = document.getElementById('discordClientIdInput');
+  if (inp) {
+    inp.value = "1575029335943946250";
+    ipcSend('set_discord_client_id', { client_id: "1575029335943946250" });
+    showToast("Сброшено на официальный ID Mex Player", "fa-solid fa-rotate-left");
+  }
+}
+
+window.onDiscordStatus = function(connected) {
+  const badge = document.getElementById('discordStatusBadge');
+  const txt = document.getElementById('discordStatusText');
+  const avatarStatus = document.getElementById('discordAvatarStatus');
+  if (!badge) return;
+  if (connected) {
+    badge.className = 'discord-status-badge connected';
+    if (txt) txt.textContent = 'Discord подключен';
+    if (avatarStatus) avatarStatus.style.background = '#23a55a';
+  } else {
+    badge.className = 'discord-status-badge disconnected';
+    if (txt) txt.textContent = 'Discord не запущен';
+    if (avatarStatus) avatarStatus.style.background = '#80848e';
+  }
+};
+
+async function pasteFromClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    const tokenInput = document.getElementById('vkTokenInput');
+    if (tokenInput && text) {
+      tokenInput.value = text.trim();
+      showToast("Токен вставлен из буфера!", "fa-solid fa-paste");
+      saveVkToken();
+    }
+  } catch (err) {
+    showToast("Нажмите Ctrl+V в поле ввода токена", "fa-solid fa-keyboard");
+  }
+}
+
+// ==========================================
+// APP THEMES & PROGRAM SETTINGS
+// ==========================================
+const DEFAULT_APP_SETTINGS = {
+  theme: 'midnight',
+  startupTab: 'home',
+  rememberTrack: true,
+  autoplayOnStart: false,
+  compactMode: false,
+  animations: true,
+  toasts: true
+};
+
+let appSettings = { ...DEFAULT_APP_SETTINGS };
+
+function loadAppSettings() {
+  try {
+    const raw = safeStorage.get('vkplayer_app_settings');
+    if (raw) {
+      appSettings = { ...DEFAULT_APP_SETTINGS, ...JSON.parse(raw) };
+    }
+  } catch (_) {
+    appSettings = { ...DEFAULT_APP_SETTINGS };
+  }
+}
+
+function saveAppSettings() {
+  try {
+    safeStorage.set('vkplayer_app_settings', JSON.stringify(appSettings));
+  } catch (_) {}
+}
+
+function applyAppSettings() {
+  // Apply Theme
+  const theme = appSettings.theme || 'midnight';
+  if (theme === 'midnight') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+  document.querySelectorAll('.theme-card').forEach(card => {
+    card.classList.toggle('active', card.dataset.theme === theme);
+  });
+
+  // Apply Compact Mode & Animations
+  document.body.classList.toggle('compact-mode', !!appSettings.compactMode);
+  document.body.classList.toggle('no-animations', appSettings.animations === false);
+
+  // Sync Settings UI Controls
+  const elStartup = document.getElementById('settingStartupTab');
+  if (elStartup) elStartup.value = appSettings.startupTab || 'home';
+  const elRemember = document.getElementById('settingRememberTrack');
+  if (elRemember) elRemember.checked = appSettings.rememberTrack !== false;
+  const elAutoplay = document.getElementById('settingAutoplay');
+  if (elAutoplay) elAutoplay.checked = !!appSettings.autoplayOnStart;
+  const elCompact = document.getElementById('settingCompactMode');
+  if (elCompact) elCompact.checked = !!appSettings.compactMode;
+  const elAnim = document.getElementById('settingAnimations');
+  if (elAnim) elAnim.checked = appSettings.animations !== false;
+  const elToasts = document.getElementById('settingToasts');
+  if (elToasts) elToasts.checked = appSettings.toasts !== false;
+}
+
+function setAppTheme(themeName) {
+  appSettings.theme = themeName;
+  saveAppSettings();
+  applyAppSettings();
+  const names = {
+    midnight: 'Mex Midnight',
+    cyberpunk: 'Cyberpunk Neon',
+    emerald: 'Emerald Studio',
+    amethyst: 'Amethyst Velvet',
+    sunset: 'Sunset Amber',
+    light: 'Arctic Light',
+    material: 'Material Design',
+    flat: 'Flat Design'
+  };
+  showToast(`Тема «${names[themeName] || themeName}» применена!`, 'fa-solid fa-palette', true);
+}
+
+function updateAppSetting(key, value) {
+  appSettings[key] = value;
+  saveAppSettings();
+  applyAppSettings();
+  showToast('Настройки сохранены', 'fa-solid fa-sliders', key === 'toasts');
+}
+
+function resetAppSettings() {
+  appSettings = { ...DEFAULT_APP_SETTINGS };
+  saveAppSettings();
+  applyAppSettings();
+  showToast('Настройки сброшены по умолчанию', 'fa-solid fa-rotate-left', true);
+}
+
+// ==========================================
+// QUEUE DRAWER & NOW PLAYING
+// ==========================================
+
+function toggleQueueDrawer(force) {
+  const drawer = document.getElementById('queueDrawer');
+  const btn = document.getElementById('btnQueueToggle');
+  if (!drawer) return;
+  const open = typeof force === 'boolean' ? force : !drawer.classList.contains('open');
+  drawer.classList.toggle('open', open);
+  if (btn) btn.classList.toggle('active', open);
+  if (open) renderQueueList();
+}
+
+function renderQueueList() {
+  const listEl = document.getElementById('queueList');
+  const badgeEl = document.getElementById('queueCountBadge');
+  if (!listEl) return;
+
+  const list = Array.isArray(currentPlaylist) ? currentPlaylist : [];
+  if (badgeEl) badgeEl.textContent = list.length;
+
+  if (!list.length) {
+    listEl.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:32px 12px;font-size:12.5px">Очередь пуста. Включите любой трек или радиостанцию!</div>';
+    return;
+  }
+
+  listEl.innerHTML = '';
+  list.slice(0, 80).forEach((item, idx) => {
+    const isActive = currentTrack && (currentTrack.src === item.src || (item.id && currentTrack.id === item.id));
+    const row = document.createElement('div');
+    row.className = `queue-item ${isActive ? 'active' : ''}`;
+    const title = item.title || 'Без названия';
+    const artist = item.artist || item.subtitle || 'Mex Player';
+    const cover = item.cover || 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="6" fill="%23151824"/><circle cx="20" cy="20" r="10" fill="%232787f5"/></svg>';
+    row.innerHTML = `
+      <img src="${cover}" alt="">
+      <div class="queue-item-meta">
+        <div class="queue-item-title">${escapeHtml(title)}</div>
+        <div class="queue-item-artist">${escapeHtml(artist)}</div>
+      </div>
+      ${isActive ? '<i class="fa-solid fa-volume-high" style="color:var(--accent);font-size:12px"></i>' : ''}
+    `;
+    row.onclick = () => {
+      playTrack({
+        ...item,
+        isRadio: !!(item.isRadio || !item.duration)
+      }, currentPlaylist);
+    };
+    listEl.appendChild(row);
+  });
+}
+
+function toggleNowPlayingView(force) {
+  const overlay = document.getElementById('nowPlayingOverlay');
+  if (!overlay) return;
+  const open = typeof force === 'boolean' ? force : !overlay.classList.contains('open');
+  overlay.classList.toggle('open', open);
+  if (open) updateNowPlayingOverlay();
+}
+
+function updateNowPlayingOverlay() {
+  const npTitle = document.getElementById('npTitle');
+  const npArtist = document.getElementById('npArtist');
+  const npCover = document.getElementById('npCoverImg');
+  const npBackdrop = document.getElementById('npBackdrop');
+  const npPlayIcon = document.getElementById('npPlayIcon');
+  const npBadge = document.getElementById('npBadge');
+
+  if (npPlayIcon) {
+    npPlayIcon.className = isPlaying ? 'fa-solid fa-pause' : 'fa-solid fa-play';
+  }
+  if (!currentTrack) return;
+
+  const title = currentTrack.title;
+  const artist = currentTrack.isRadio ? (currentTrack.album || 'Прямой эфир') : (currentTrack.artist || 'Mex Player');
+  if (npTitle) npTitle.textContent = title || 'Mex Player';
+  if (npArtist) npArtist.textContent = artist;
+  if (npBadge) {
+    npBadge.innerHTML = currentTrack.isRadio
+      ? '<i class="fa-solid fa-tower-broadcast"></i> ПРЯМОЙ ЭФИР'
+      : '<i class="fa-solid fa-music"></i> СЕЙЧАС ИГРАЕТ';
+  }
+  const coverSrc = currentTrack.cover || document.getElementById('trackCoverImg')?.src || '';
+  if (npCover && coverSrc) {
+    npCover.onerror = function() {
+      this.onerror = null;
+      this.src = getFallbackCover(title, artist);
+    };
+    npCover.src = coverSrc;
+  }
+  if (npBackdrop && coverSrc) npBackdrop.style.backgroundImage = `url("${coverSrc}")`;
+}
+
+// App Startup
+function initApp() {
+  if (window.MexAndroid || /MexPlayerAndroid/i.test(navigator.userAgent)) {
+    document.body.classList.add('android-app');
+  }
+  ipcSend('log', { log: 'initApp started' });
+
+  loadAppSettings();
+  applyAppSettings();
+
+  // Initialize audio volume and unmute state
+  audio.volume = volume;
+  audio.muted = isMuted;
+  updateVolumeUI();
+
+  renderGenreGrid();
+  updateBadgeCounts();
+  updateDiscordPreview();
+
+  const searchInp = document.getElementById('searchInput');
+  if (searchInp) {
+    searchInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleSearch(searchInp.value, true);
+      }
+    });
+  }
+
+  if (appSettings.startupTab && appSettings.startupTab !== 'home') {
+    switchTab(appSettings.startupTab);
+  }
+
+  // Restore last track if enabled (never restore legacy SoundHelix demo tracks or auto-start hidden music)
+  if (appSettings.rememberTrack) {
+    try {
+      const savedTrackRaw = safeStorage.get('vkplayer_last_track');
+      if (savedTrackRaw) {
+        const savedTrack = JSON.parse(savedTrackRaw);
+        if (savedTrack && isLegacyDemoTrack(savedTrack)) {
+          safeStorage.remove('vkplayer_last_track');
+        } else if (savedTrack && savedTrack.src) {
+          if (appSettings.autoplayOnStart) {
+            playTrack(savedTrack);
+          } else {
+            currentTrack = savedTrack;
+            if (!savedTrack.src.includes('.m3u8')) {
+              audio.src = savedTrack.src;
+            }
+            updatePlayerUI();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Apply injected saved session immediately for instant profile display
+  if (window.__SAVED_SESSION__ && window.__SAVED_SESSION__.connected && window.__SAVED_SESSION__.token) {
+    applySession(window.__SAVED_SESSION__);
+  }
+
+  // Defer heavier initialization (EQ DOM, VK charts network fetch, Discord RPC poll, full session sync) after first paint
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      setupEqualizerUI();
+      loadVkCharts('top100');
+      loadSavedSession();
+
+      const syncDiscordStatus = () => {
+        fetch('http://127.0.0.1:37456/api/discord')
+          .then(r => r.json())
+          .then(d => {
+            if (typeof window.onDiscordStatus === 'function') {
+              window.onDiscordStatus(d.connected);
+            }
+            const toggle = document.getElementById('discordRpcToggle');
+            if (toggle && d.enabled !== undefined) toggle.checked = d.enabled;
+            const cidInput = document.getElementById('discordClientIdInput');
+            if (cidInput && d.client_id) cidInput.value = d.client_id;
+          })
+          .catch(() => {});
+      };
+      syncDiscordStatus();
+      setInterval(syncDiscordStatus, 5000);
+    }, 0);
+  });
+
+  ipcSend('log', { log: 'initApp finished (fast boot)' });
+
+  // 3. React dynamically when typing, pasting, or pressing Enter in token input
+  const tokenInput = document.getElementById('vkTokenInput');
+  if (tokenInput) {
+    tokenInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveVkToken();
+      }
+    });
+
+    tokenInput.addEventListener('paste', () => {
+      setTimeout(() => {
+        const val = tokenInput.value.trim();
+        if (val.includes('access_token=') || val.startsWith('vk1.a.') || val.length > 30) {
+          showToast("Ссылка распознана! Подключаем аккаунт...", "fa-solid fa-wand-magic-sparkles");
+          saveVkToken();
+        }
+      }, 50);
+    });
+
+    tokenInput.addEventListener('input', () => {
+      const btnSave = document.getElementById('btnSaveVkToken');
+      if (!btnSave) return;
+      const current = currentSession ? currentSession.token : '';
+      const val = tokenInput.value.trim();
+      if (val && val !== current && !val.includes(current)) {
+        btnSave.innerHTML = '<i class="fa-solid fa-floppy-disk" style="margin-right:6px"></i> Сохранить токен';
+        btnSave.style.background = "";
+      } else if (currentSession && currentSession.connected) {
+        btnSave.innerHTML = '<i class="fa-solid fa-circle-check" style="margin-right:6px"></i> Токен сохранен и активен';
+        btnSave.style.background = "linear-gradient(135deg, #2ed573, #10ac84)";
+      }
+    });
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initApp);
+} else {
+  initApp();
+}

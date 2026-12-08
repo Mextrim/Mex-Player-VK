@@ -1,0 +1,9 @@
+/target
+node_modules/
+vk_session.json
+vk_token.txt
+discord_config.json
+current_track.txt
+*.idsig
+*.jks
+*.log

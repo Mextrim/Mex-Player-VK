@@ -1,0 +1,25 @@
+{
+  "name": "mexplayer",
+  "version": "1.0.0",
+  "description": "Современный музыкальный плеер Mex Player с Hi-Fi звуком, чартами VK и онлайн-радио",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "core": "VKPlayer.exe --core",
+    "build": "cargo build --release --offline",
+    "dev": "electron ."
+  },
+  "keywords": [
+    "vk",
+    "music",
+    "player",
+    "mex-player",
+    "radio",
+    "audio"
+  ],
+  "author": "Mex Player",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.4.1"
+  }
+}
