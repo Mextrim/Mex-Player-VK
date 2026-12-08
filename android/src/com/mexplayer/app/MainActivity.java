@@ -45,6 +45,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -55,6 +56,7 @@ import java.util.List;
 public class MainActivity extends Activity {
     private static final String VK_AUTH_URL = "https://oauth.vk.com/authorize?client_id=6463690&scope=1073737727&redirect_uri=https://oauth.vk.com/blank.html&display=mobile&response_type=token&revoke=1";
 
+    FrameLayout rootContainer;
     WebView webView;
     LocalServer localServer;
     volatile boolean isAudioPlaying = false;
@@ -100,7 +102,13 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new MexWebViewClient(this));
 
         webView.addJavascriptInterface(new AndroidBridge(this), "MexAndroid");
-        setContentView(webView);
+        rootContainer = new FrameLayout(this);
+        rootContainer.setBackgroundColor(Color.parseColor("#0c0d14"));
+        rootContainer.addView(webView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        setContentView(rootContainer);
         setupEdgeToEdgeAndCutout();
         setupPredictiveBack();
         webView.loadUrl("http://127.0.0.1:" + LocalServer.PORT + "/");
@@ -253,6 +261,9 @@ public class MainActivity extends Activity {
 
             root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             root.addView(authWv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            if (Build.VERSION.SDK_INT >= 30) {
+                root.setOnApplyWindowInsetsListener(new EdgeInsetsListener());
+            }
 
             dlg.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -309,12 +320,13 @@ public class MainActivity extends Activity {
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                 w.setAttributes(lp);
             }
-            if (Build.VERSION.SDK_INT >= 35) {
+            if (Build.VERSION.SDK_INT >= 30) {
                 w.setDecorFitsSystemWindows(false);
             }
         }
-        if (webView != null && Build.VERSION.SDK_INT >= 30) {
-            webView.setOnApplyWindowInsetsListener(new EdgeInsetsListener());
+        if (rootContainer != null && Build.VERSION.SDK_INT >= 30) {
+            rootContainer.setOnApplyWindowInsetsListener(new EdgeInsetsListener());
+            rootContainer.requestApplyInsets();
         }
     }
 
@@ -1023,6 +1035,9 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
+                if (act.rootContainer != null) {
+                    act.rootContainer.setBackgroundColor(color);
+                }
                 if (act.webView != null) {
                     act.webView.setBackgroundColor(color);
                 }
@@ -1034,8 +1049,13 @@ public class MainActivity extends Activity {
         @Override
         public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
             if (Build.VERSION.SDK_INT >= 30 && insets != null) {
-                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.displayCutout()
+                    | WindowInsets.Type.ime()
+                );
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsets.CONSUMED;
             }
             return insets;
         }
