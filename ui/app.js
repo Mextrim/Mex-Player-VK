@@ -3603,6 +3603,18 @@ function updateNowPlayingOverlay() {
 function initApp() {
   if (window.MexAndroid || /MexPlayerAndroid/i.test(navigator.userAgent)) {
     document.body.classList.add('android-app');
+    const shortNavLabels = {
+      'tab-home': 'Главная',
+      'tab-radio': 'Радио',
+      'tab-charts': 'Чарты',
+      'tab-mymusic': 'Музыка',
+      'tab-local': 'Файлы',
+      'tab-settings': 'Опции'
+    };
+    Object.keys(shortNavLabels).forEach(id => {
+      const el = document.querySelector(`#${id} span`);
+      if (el) el.textContent = shortNavLabels[id];
+    });
   }
   ipcSend('log', { log: 'initApp started' });
 
