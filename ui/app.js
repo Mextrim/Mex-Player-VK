@@ -931,12 +931,20 @@ function ensureHlsJs() {
   if (window.Hls) return Promise.resolve(window.Hls);
   if (hlsLoaderPromise) return hlsLoaderPromise;
   hlsLoaderPromise = new Promise((resolve) => {
-    const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1';
-    s.async = true;
-    s.onload = () => resolve(window.Hls || null);
-    s.onerror = () => { hlsLoaderPromise = null; resolve(null); };
-    document.head.appendChild(s);
+    const loadScript = (src, onFail) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.onload = () => resolve(window.Hls || null);
+      s.onerror = onFail;
+      document.head.appendChild(s);
+    };
+    loadScript('/hls.min.js', () => {
+      loadScript('https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js', () => {
+        hlsLoaderPromise = null;
+        resolve(null);
+      });
+    });
   });
   return hlsLoaderPromise;
 }
@@ -2198,7 +2206,7 @@ function getStationIconClass(station) {
     rec_club: 'fa-solid fa-headphones',
     rec_chill: 'fa-solid fa-couch',
     rec_gold: 'fa-solid fa-award',
-    rec_80: 'fa-solid fa-cassette-tape',
+    rec_80: 'fa-solid fa-tape',
     rec_rock: 'fa-solid fa-guitar',
     rec_trap: 'fa-solid fa-skull',
     rec_dubstep: 'fa-solid fa-wave-square',
@@ -2600,7 +2608,7 @@ function mapVkApiTrack(t, idx) {
     album: albumTitle,
     duration: t.duration || 180,
     cover: rawCover || getFallbackCover(title, artist),
-    src: t.url || '',
+    src: t.url || t.src || '',
     liked: favoriteTracks.some(f => f.id === t.id || (f.title === title && f.artist === artist))
   };
 }
@@ -3470,6 +3478,20 @@ function applyAppSettings() {
   document.querySelectorAll('.theme-card').forEach(card => {
     card.classList.toggle('active', card.dataset.theme === theme);
   });
+  if (window.MexAndroid && window.MexAndroid.setSystemBarColor) {
+    const barColors = {
+      midnight: ['#0c0d14', false],
+      cyberpunk: ['#090714', false],
+      emerald: ['#0b110e', false],
+      amethyst: ['#0f0b1a', false],
+      sunset: ['#140e0b', false],
+      light: ['#f3f5f9', true],
+      material: ['#121212', false],
+      flat: ['#1a202c', false]
+    };
+    const cfg = barColors[theme] || barColors.midnight;
+    try { window.MexAndroid.setSystemBarColor(cfg[0], cfg[1]); } catch (_) {}
+  }
 
   // Apply Compact Mode & Animations
   document.body.classList.toggle('compact-mode', !!appSettings.compactMode);

@@ -4072,3 +4072,145 @@ body.android-app .vol-container {
     max-width: none;
   }
 }
+
+/* ==========================================
+   FULL-INTERFACE THEME COVERAGE (PC & ANDROID)
+   ========================================== */
+body {
+  background: var(--bg-main) !important;
+  color: var(--text-primary) !important;
+}
+
+.titlebar {
+  background: var(--bg-sidebar) !important;
+  border-bottom: 1px solid var(--border-color) !important;
+}
+
+.sidebar {
+  background: var(--bg-sidebar) !important;
+  border-color: var(--border-color) !important;
+}
+
+.sidebar .nav-item.active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent) !important;
+  border-color: var(--border-active) !important;
+  color: var(--text-primary) !important;
+}
+
+.sidebar .nav-item.active i {
+  color: var(--accent) !important;
+}
+
+.player-bar {
+  background: var(--bg-player) !important;
+  border-color: var(--border-color) !important;
+}
+
+.search-box {
+  background: var(--bg-input) !important;
+  border-color: var(--border-color) !important;
+}
+
+.search-box:focus-within {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-glow) !important;
+}
+
+.hero-banner,
+.radio-hero {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, var(--bg-card)) 0%, var(--bg-card) 100%) !important;
+  border-color: var(--border-active) !important;
+}
+
+.settings-card,
+.discord-settings-card,
+.modal-dialog,
+.queue-drawer,
+.radio-quality-menu,
+.update-banner {
+  background: var(--bg-card) !important;
+  border-color: var(--border-color) !important;
+  color: var(--text-primary) !important;
+}
+
+.settings-icon-badge,
+.update-banner-icon {
+  background: var(--accent-gradient) !important;
+}
+
+.section-icon-badge {
+  background: color-mix(in srgb, var(--accent) 16%, transparent) !important;
+  color: var(--accent) !important;
+}
+
+.track-row.playing {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-card)) !important;
+  border-color: var(--border-active) !important;
+}
+
+.track-row.playing .track-title,
+.track-row.playing .track-num {
+  color: var(--accent) !important;
+}
+
+.card-item.playing {
+  border-color: var(--accent) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35), 0 0 22px var(--accent-glow) !important;
+}
+
+.btn-primary,
+.ctrl-btn-play,
+.radio-filter-btn.active {
+  background: var(--accent-gradient) !important;
+  box-shadow: 0 4px 16px var(--accent-glow) !important;
+}
+
+.toast {
+  background: var(--bg-card) !important;
+  border-color: var(--border-active) !important;
+  color: var(--text-primary) !important;
+}
+
+/* Arctic Light Theme polish (PC & Android) */
+[data-theme="light"] .titlebar,
+[data-theme="light"] .sidebar,
+[data-theme="light"] .player-bar {
+  background: rgba(255, 255, 255, 0.96) !important;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.08) !important;
+}
+
+[data-theme="light"] .nav-item,
+[data-theme="light"] .tb-btn,
+[data-theme="light"] .ctrl-btn,
+[data-theme="light"] .track-act-btn,
+[data-theme="light"] .search-box input,
+[data-theme="light"] .rq-title,
+[data-theme="light"] .update-banner-title {
+  color: var(--text-primary) !important;
+}
+
+[data-theme="light"] .radio-filter-btn {
+  background: rgba(15, 23, 42, 0.05);
+  color: var(--text-secondary);
+}
+
+[data-theme="light"] .radio-filter-btn.active {
+  color: #fff !important;
+}
+
+[data-theme="light"] .track-row:hover {
+  background: rgba(39, 135, 245, 0.08) !important;
+}
+
+[data-theme="light"] .card-item {
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="light"] .rq-item:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .rq-item.active {
+  color: var(--accent);
+}

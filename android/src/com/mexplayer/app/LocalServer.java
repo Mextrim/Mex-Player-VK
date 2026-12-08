@@ -37,7 +37,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37456;
-    public static final String APP_VERSION = "1.4.2";
+    public static final String APP_VERSION = "1.5.0";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
@@ -665,6 +665,7 @@ public class LocalServer {
                 t.put("title", it.optString("title", "Без названия"));
                 t.put("artist", it.optString("artist", "Неизвестный"));
                 t.put("duration", it.optInt("duration", 0));
+                t.put("url", url);
                 t.put("src", url);
                 String cover = "";
                 String albumTitle = "VK Музыка";

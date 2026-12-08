@@ -432,6 +432,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setSystemBarColor(String hexColor, boolean isLight) {
+            activity.runOnUiThread(new SystemBarRunnable(activity, hexColor, isLight));
+        }
+
+        @JavascriptInterface
         public void updatePlayback(String title, String artist, boolean playing, boolean isRadio) {
             activity.isAudioPlaying = playing;
             Intent svc = new Intent(activity, AudioService.class);
@@ -486,6 +491,41 @@ public class MainActivity extends Activity {
         private final String url;
         InstallUpdateRunnable(MainActivity act, String url) { this.act = act; this.url = url; }
         @Override public void run() { act.installApkUpdate(url); }
+    }
+
+    private static class SystemBarRunnable implements Runnable {
+        private final MainActivity act;
+        private final String hex;
+        private final boolean isLight;
+        SystemBarRunnable(MainActivity act, String hex, boolean isLight) {
+            this.act = act; this.hex = hex; this.isLight = isLight;
+        }
+        @Override
+        public void run() {
+            try {
+                int color = Color.parseColor(hex);
+                Window w = act.getWindow();
+                if (w != null) {
+                    w.setStatusBarColor(color);
+                    w.setNavigationBarColor(color);
+                    View decor = w.getDecorView();
+                    if (decor != null && Build.VERSION.SDK_INT >= 23) {
+                        int flags = decor.getSystemUiVisibility();
+                        if (isLight) {
+                            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                            if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        } else {
+                            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                            if (Build.VERSION.SDK_INT >= 26) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        }
+                        decor.setSystemUiVisibility(flags);
+                    }
+                }
+                if (act.webView != null) {
+                    act.webView.setBackgroundColor(color);
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     private static class UpdateDownloadReceiver extends BroadcastReceiver {
