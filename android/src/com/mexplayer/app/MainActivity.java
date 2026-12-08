@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
 
         mediaReceiver = new MediaCmdReceiver(this);
         IntentFilter f = new IntentFilter(AudioService.ACTION_MEDIA_CMD);
+        f.addAction(MexMediaBrowserService.ACTION_PAUSE_WEBVIEW);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(mediaReceiver, f, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -324,6 +325,10 @@ public class MainActivity extends Activity {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null || act.webView == null) return;
+            if (MexMediaBrowserService.ACTION_PAUSE_WEBVIEW.equals(intent.getAction())) {
+                act.webView.evaluateJavascript("if (typeof audio !== 'undefined' && audio && !audio.paused) { audio.pause(); if (typeof isPlaying !== 'undefined') isPlaying = false; if (typeof updatePlayerUI === 'function') updatePlayerUI(); }", null);
+                return;
+            }
             String cmd = intent.getStringExtra("cmd");
             if (AudioService.ACTION_PREV.equals(cmd)) {
                 act.webView.evaluateJavascript("if (typeof prevTrack === 'function') prevTrack();", null);
@@ -440,6 +445,17 @@ public class MainActivity extends Activity {
                 } else {
                     activity.startService(svc);
                 }
+            } catch (Exception ignored) {}
+
+            // Sync active WebView playback state to Android Auto MediaSession
+            try {
+                Intent autoSync = new Intent(activity, MexMediaBrowserService.class);
+                autoSync.setAction(MexMediaBrowserService.ACTION_SYNC_WEBVIEW);
+                autoSync.putExtra(AudioService.EXTRA_TITLE, title);
+                autoSync.putExtra(AudioService.EXTRA_ARTIST, artist);
+                autoSync.putExtra(AudioService.EXTRA_PLAYING, playing);
+                autoSync.putExtra(AudioService.EXTRA_RADIO, isRadio);
+                activity.startService(autoSync);
             } catch (Exception ignored) {}
         }
     }
