@@ -3387,24 +3387,6 @@ function toggleDiscordRpc(enabled) {
   showToast(enabled ? "Discord статус включен" : "Discord статус отключен", "fa-brands fa-discord");
 }
 
-function saveDiscordClientId() {
-  const inp = document.getElementById('discordClientIdInput');
-  const val = inp ? inp.value.trim() : '';
-  if (val) {
-    ipcSend('set_discord_client_id', { client_id: val });
-    showToast("ID приложения Discord сохранен!", "fa-solid fa-floppy-disk");
-  }
-}
-
-function resetDiscordClientId() {
-  const inp = document.getElementById('discordClientIdInput');
-  if (inp) {
-    inp.value = "1575029335943946250";
-    ipcSend('set_discord_client_id', { client_id: "1575029335943946250" });
-    showToast("Сброшено на официальный ID Mex Player", "fa-solid fa-rotate-left");
-  }
-}
-
 window.onDiscordStatus = function(connected) {
   const badge = document.getElementById('discordStatusBadge');
   const txt = document.getElementById('discordStatusText');
@@ -3739,8 +3721,6 @@ function initApp() {
               }
               const toggle = document.getElementById('discordRpcToggle');
               if (toggle && d.enabled !== undefined) toggle.checked = d.enabled;
-              const cidInput = document.getElementById('discordClientIdInput');
-              if (cidInput && d.client_id) cidInput.value = d.client_id;
             })
             .catch(() => {});
         };

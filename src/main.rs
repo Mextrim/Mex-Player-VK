@@ -56,7 +56,6 @@ struct IpcMessage {
     user_id: Option<String>,
     log: Option<String>,
     enabled: Option<bool>,
-    client_id: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -113,7 +112,6 @@ enum UserEvent {
     EvalScript(String),
     DiscordStatus(bool),
     ToggleDiscordRpc(bool),
-    SetDiscordClientId(String),
 }
 
 #[derive(Serialize)]
@@ -881,28 +879,15 @@ fn start_obs_server(deps: ObsServerDeps) {
                             }
                         }
                         send_json_ok(&mut stream);
-                    } else if path.starts_with("/api/discord/client_id") && method == "POST" {
-                        let body_str = if let Some(idx) = request.find("\r\n\r\n") { &request[idx + 4..] } else { "" };
-                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_str.trim()) {
-                            if let Some(cid) = val.get("client_id").and_then(|v| v.as_str()) {
-                                if let Ok(mut lock) = discord_config_clone.write() {
-                                    lock.client_id = cid.to_string();
-                                    let _ = fs::write(app_dir_clone.join("discord_config.json"), serde_json::to_string_pretty(&*lock).unwrap_or_default());
-                                }
-                                notify_signal(&discord_sig_clone);
-                            }
-                        }
-                        send_json_ok(&mut stream);
                     } else if path.starts_with("/api/discord") {
-                        let (enabled, client_id) = {
+                        let enabled = {
                             let conf = discord_config_clone.read().unwrap();
-                            (conf.enabled, conf.client_id.clone())
+                            conf.enabled
                         };
                         let connected = discord_connected_clone.load(std::sync::atomic::Ordering::Relaxed);
                         let payload = serde_json::json!({
                             "connected": connected,
-                            "enabled": enabled,
-                            "client_id": client_id
+                            "enabled": enabled
                         });
                         let body = serde_json::to_string(&payload).unwrap_or_default();
                         send_http_response(&mut stream, "application/json; charset=utf-8", body.as_bytes());
@@ -1594,11 +1579,6 @@ fn main() {
                             let _ = p.send_event(UserEvent::ToggleDiscordRpc(en));
                         }
                     }
-                    "set_discord_client_id" => {
-                        if let Some(cid) = msg.client_id {
-                            let _ = p.send_event(UserEvent::SetDiscordClientId(cid));
-                        }
-                    }
                     "save_track" => {
                         if let Some(u) = msg.url {
                             let _ = p.send_event(UserEvent::OpenUrl(u));
@@ -1766,13 +1746,6 @@ fn main() {
                     UserEvent::ToggleDiscordRpc(enabled) => {
                         if let Ok(mut lock) = discord_config_loop.write() {
                             lock.enabled = *enabled;
-                            let _ = fs::write(&discord_config_file_loop, serde_json::to_string_pretty(&*lock).unwrap_or_default());
-                        }
-                        notify_signal(&discord_sig_loop);
-                    }
-                    UserEvent::SetDiscordClientId(cid) => {
-                        if let Ok(mut lock) = discord_config_loop.write() {
-                            lock.client_id = cid.clone();
                             let _ = fs::write(&discord_config_file_loop, serde_json::to_string_pretty(&*lock).unwrap_or_default());
                         }
                         notify_signal(&discord_sig_loop);

@@ -32,19 +32,21 @@ pub fn wait_signal(sig: &WakeSignal, timeout: Duration, last_seq: &mut u64) {
     }
 }
 
+pub const DISCORD_CLIENT_ID: &str = "1575029335943946250";
+
+fn default_enabled() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DiscordConfig {
+    #[serde(default = "default_enabled")]
     pub enabled: bool,
-    pub client_id: String,
 }
 
 impl Default for DiscordConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            // Mex Player Discord Application ID
-            client_id: "1575029335943946250".to_string(),
-        }
+        Self { enabled: true }
     }
 }
 
@@ -235,39 +237,16 @@ pub fn start_discord_rpc_worker(
         let mut track_start_timestamp: u64 = 0;
         let mut last_track_title = String::new();
         let mut last_track_artist = String::new();
-        let mut last_client_id = String::new();
         let mut last_expected_start: Option<u64> = None;
         let mut last_wake_seq: u64 = 0;
 
         loop {
-            let (enabled, client_id) = match config_ref.read() {
-                Ok(conf) => (conf.enabled, conf.client_id.clone()),
-                Err(poisoned) => {
-                    let conf = poisoned.into_inner();
-                    (conf.enabled, conf.client_id.clone())
-                }
+            let enabled = match config_ref.read() {
+                Ok(conf) => conf.enabled,
+                Err(poisoned) => poisoned.into_inner().enabled,
             };
 
-            // Reconnect if user changed Discord Application Client ID
-            if !last_client_id.is_empty() && client_id != last_client_id {
-                if let Some(mut old_file) = pipe_file.take() {
-                    let clear_msg = serde_json::json!({
-                        "cmd": "SET_ACTIVITY",
-                        "args": {
-                            "pid": std::process::id(),
-                            "activity": serde_json::Value::Null
-                        },
-                        "nonce": "clear_switch"
-                    })
-                    .to_string();
-                    let _ = send_ipc_frame(&mut old_file, 1, &clear_msg);
-                }
-                is_discord_connected = false;
-                status_callback(false);
-                last_activity_key.clear();
-            }
-
-            if !enabled || client_id.trim().is_empty() {
+            if !enabled {
                 if let Some(mut file) = pipe_file.take() {
                     let clear_msg = serde_json::json!({
                         "cmd": "SET_ACTIVITY",
@@ -295,14 +274,13 @@ pub fn start_discord_rpc_worker(
                 if let Some(mut file) = try_connect_discord_pipe() {
                     let handshake = serde_json::json!({
                         "v": 1,
-                        "client_id": client_id
+                        "client_id": DISCORD_CLIENT_ID
                     })
                     .to_string();
 
                     if send_ipc_frame(&mut file, 0, &handshake).is_ok() {
                         if let Ok((_op, _body)) = read_ipc_frame(&mut file) {
                             pipe_file = Some(file);
-                            last_client_id = client_id.clone();
                             is_discord_connected = true;
                             status_callback(true);
                             last_activity_key.clear();
