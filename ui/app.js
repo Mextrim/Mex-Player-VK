@@ -2310,7 +2310,10 @@ function renderTrackList(tracks, targetElementId) {
     const coverPlayIcon = isPlayingCurrent && isPlaying ? 'fa-pause' : 'fa-play';
     const canCacheOffline = isAndroid && !track.isRadio && track.src && !String(track.id || '').startsWith('local-');
     const isCached = canCacheOffline && isTrackCached(track);
-    const canDownloadMp3 = !track.isRadio && track.src && !String(track.id || '').startsWith('local-');
+    const isFavNow = !!(track.liked || favoriteTracks.some(t => t.id === track.id || (t.title === track.title && t.artist === track.artist)));
+    const favBtnTitle = (activeVkPlaylist && track.owner_id && track.id && !isTrackInMyMusic(track))
+      ? 'Лайк и добавить в Мою музыку VK'
+      : 'Нравится';
 
     row.innerHTML = `
       <div class="track-num ${rankClass}">${index + 1}</div>
@@ -2335,10 +2338,10 @@ function renderTrackList(tracks, targetElementId) {
           <button class="track-act-btn btn-cache ${isCached ? 'cached' : ''}" title="${isCached ? 'В кэше (доступно офлайн) — нажмите, чтобы удалить' : 'Сохранить в кэш (офлайн)'}">
             <i class="fa-solid ${isCached ? 'fa-circle-check' : 'fa-cloud-arrow-down'}"></i>
           </button>` : ''}
-        <button class="track-act-btn btn-fav ${track.liked ? 'liked' : ''}" title="Нравится">
-          <i class="${track.liked ? 'fa-solid' : 'fa-regular'} fa-heart"></i>
+        <button class="track-act-btn btn-fav ${isFavNow ? 'liked' : ''}" title="${favBtnTitle}">
+          <i class="${isFavNow ? 'fa-solid' : 'fa-regular'} fa-heart"></i>
         </button>
-        ${canDownloadMp3 ? `
+        ${(!track.isRadio && track.src && !String(track.id || '').startsWith('local-')) ? `
           <button class="track-act-btn btn-dl" title="Скачать MP3">
             <i class="fa-solid fa-download"></i>
           </button>` : ''}
@@ -2352,7 +2355,7 @@ function renderTrackList(tracks, targetElementId) {
     if (cacheBtn) cacheBtn.addEventListener('click', (e) => toggleCacheTrack(e, track, cacheBtn));
 
     const favBtn = row.querySelector('.btn-fav');
-    if (favBtn) favBtn.addEventListener('click', (e) => toggleFavorite(e, track));
+    if (favBtn) favBtn.addEventListener('click', (e) => toggleFavorite(e, track, favBtn));
 
     const dlBtn = row.querySelector('.btn-dl');
     if (dlBtn) dlBtn.addEventListener('click', (e) => downloadTrack(e, track, dlBtn));
@@ -3156,20 +3159,33 @@ function clearSearch() {
 }
 
 // Favorites & Library management
-function toggleFavorite(e, track) {
+function toggleFavorite(e, track, btnEl = null) {
   if (e) e.stopPropagation();
   const index = favoriteTracks.findIndex(t => t.id === track.id || (t.title === track.title && t.artist === track.artist));
+  let nowLiked = false;
   if (index >= 0) {
     favoriteTracks.splice(index, 1);
+    track.liked = false;
   } else {
     favoriteTracks.push({ ...track, liked: true });
+    track.liked = true;
+    nowLiked = true;
+  }
+  if (btnEl) {
+    btnEl.classList.toggle('liked', nowLiked);
+    const ic = btnEl.querySelector('i');
+    if (ic) ic.className = nowLiked ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
   }
   saveFavorites();
   updatePlayerUI();
   updateBadgeCounts();
-
-  // Refresh active track rows if needed
   updateActiveRows();
+
+  // When liking a VK track in an album/playlist (or any VK track not yet in My Music), add it to VK Music!
+  if (nowLiked && track && !track.isRadio && track.owner_id && track.id
+      && currentSession && currentSession.connected && !isTrackInMyMusic(track)) {
+    addToVkPage(null, track, null);
+  }
 }
 
 function toggleCurrentFavorite() {
