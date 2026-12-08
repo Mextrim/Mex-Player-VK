@@ -1267,6 +1267,10 @@ function playTrack(track, playlist = null) {
 
   const beginAudioPlay = () => {
     if (currentTrack !== track) return;
+    initAudioNodes();
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
     const playPromise = audio.play();
     if (playPromise !== undefined) {
       playPromise.then(() => {
@@ -1353,8 +1357,9 @@ function playTrack(track, playlist = null) {
       window.currentHls.destroy();
       window.currentHls = null;
     }
-    if (audio.src !== effectiveSrc || isRadio) {
-      audio.src = effectiveSrc;
+    const proxiedSrc = toEqPlayableSrc(effectiveSrc);
+    if (audio.src !== proxiedSrc || isRadio) {
+      audio.src = proxiedSrc;
       if (isRadio) audio.load();
     }
     beginAudioPlay();
@@ -1389,6 +1394,10 @@ function togglePlay() {
   }
 
   if (audio.paused) {
+    initAudioNodes();
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
     const isRadio = !!(currentTrack.isRadio || !currentTrack.duration);
     if ((!audio.src || isRadio) && currentTrack.src) {
       playTrack(currentTrack, currentPlaylist.length ? currentPlaylist : null);
@@ -2114,9 +2123,32 @@ function drawVisualizer() {
   }
 }
 
-// --- 10-Band Equalizer Setup ---
+// --- 10-Band Real-Time Web Audio Equalizer (PC & Android via same-origin proxy) ---
+let eqGains = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+let eqCompressor = null;
+try {
+  const savedEq = JSON.parse(safeStorage.get('vkplayer_eq_gains') || 'null');
+  if (Array.isArray(savedEq) && savedEq.length === 10) {
+    eqGains = savedEq.map(v => Math.max(-12, Math.min(12, parseFloat(v) || 0)));
+  }
+} catch (_) {}
+
+function toEqPlayableSrc(src) {
+  if (!src) return '';
+  const s = String(src).trim();
+  if (!s.startsWith('http://') && !s.startsWith('https://')) return s;
+  if (s.startsWith('http://127.0.0.1:') || s.startsWith('http://localhost:')) return s;
+  if (s.includes('.m3u8')) return s;
+  return `http://127.0.0.1:37456/api/audio_proxy?url=${encodeURIComponent(s)}`;
+}
+
 function initAudioNodes() {
-  if (audioSourceNode) return;
+  if (audioSourceNode) {
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return;
+  }
   try {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (!audioCtx) audioCtx = new AudioContextClass();
@@ -2136,23 +2168,42 @@ function initAudioNodes() {
         filter.Q.value = 1.4;
       }
       filter.frequency.value = freq;
-      filter.gain.value = 0;
+      filter.gain.value = eqGains[i] || 0;
       return filter;
     });
+
+    // Gentle limiter to prevent distortion when boosting bass/treble
+    eqCompressor = audioCtx.createDynamicsCompressor();
+    eqCompressor.threshold.value = -8;
+    eqCompressor.knee.value = 18;
+    eqCompressor.ratio.value = 4;
+    eqCompressor.attack.value = 0.005;
+    eqCompressor.release.value = 0.12;
+
+    analyserNode = audioCtx.createAnalyser();
+    analyserNode.fftSize = 128;
 
     let lastNode = audioSourceNode;
     for (const f of eqFilters) {
       lastNode.connect(f);
       lastNode = f;
     }
-    lastNode.connect(audioCtx.destination);
+    lastNode.connect(eqCompressor);
+    eqCompressor.connect(analyserNode);
+    analyserNode.connect(audioCtx.destination);
   } catch (err) {
     console.warn('AudioContext node setup notice:', err);
   }
 }
 
+function formatDbLabel(val) {
+  const n = Math.round(parseFloat(val) || 0);
+  return n > 0 ? `+${n}` : `${n}`;
+}
+
 function setupEqualizerUI() {
   const container = document.getElementById('eqSlidersRow');
+  if (!container) return;
   container.innerHTML = '';
 
   EQ_FREQUENCIES.forEach((freq, idx) => {
@@ -2160,18 +2211,36 @@ function setupEqualizerUI() {
     band.className = 'eq-band';
 
     const label = freq >= 1000 ? `${freq / 1000}k` : `${freq}`;
+    const curVal = eqGains[idx] || 0;
     band.innerHTML = `
-      <input type="range" min="-12" max="12" value="0" step="1" oninput="setEqBand(${idx}, this.value)">
+      <span class="eq-db-val" id="eqDbVal${idx}">${formatDbLabel(curVal)}</span>
+      <input type="range" min="-12" max="12" value="${curVal}" step="1" oninput="setEqBand(${idx}, this.value)">
       <span class="eq-freq">${label}</span>
     `;
     container.appendChild(band);
   });
+
+  const savedPreset = safeStorage.get('vkplayer_eq_preset') || 'flat';
+  document.querySelectorAll('.eq-preset-btn').forEach(b => {
+    const oc = b.getAttribute('onclick') || '';
+    b.classList.toggle('active', oc.includes(`'${savedPreset}'`));
+  });
 }
 
-function setEqBand(index, gain) {
+function setEqBand(index, gain, fromPreset = false) {
+  const val = Math.max(-12, Math.min(12, parseFloat(gain) || 0));
+  eqGains[index] = val;
+  const dbEl = document.getElementById(`eqDbVal${index}`);
+  if (dbEl) dbEl.textContent = formatDbLabel(val);
+
   initAudioNodes();
-  if (eqFilters[index]) {
-    eqFilters[index].gain.value = parseFloat(gain);
+  if (eqFilters[index] && audioCtx) {
+    eqFilters[index].gain.setTargetAtTime(val, audioCtx.currentTime, 0.015);
+  }
+  if (!fromPreset) {
+    safeStorage.set('vkplayer_eq_gains', JSON.stringify(eqGains));
+    safeStorage.set('vkplayer_eq_preset', 'custom');
+    document.querySelectorAll('.eq-preset-btn').forEach(b => b.classList.remove('active'));
   }
 }
 
@@ -2182,19 +2251,21 @@ function applyEqPreset(preset, btn) {
 
   const presets = {
     flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    bass: [8, 7, 5, 2, 0, 0, 0, 1, 2, 3],
+    bass: [9, 8, 6, 3, 0, 0, 0, 1, 2, 3],
     rock: [5, 4, 2, 0, -1, 1, 3, 4, 5, 5],
     pop: [-1, 1, 3, 4, 3, 1, 0, 2, 4, 4],
-    vocal: [-2, -2, 0, 2, 4, 5, 4, 2, 0, -1],
-    electronic: [6, 5, 2, 0, -2, 2, 1, 4, 6, 6]
+    vocal: [-2, -2, 0, 2, 5, 6, 4, 2, 0, -1],
+    electronic: [7, 6, 2, 0, -2, 2, 1, 4, 6, 7]
   };
 
   const values = presets[preset] || presets.flat;
   const sliders = document.querySelectorAll('#eqSlidersRow input[type=range]');
   values.forEach((val, idx) => {
     if (sliders[idx]) sliders[idx].value = val;
-    setEqBand(idx, val);
+    setEqBand(idx, val, true);
   });
+  safeStorage.set('vkplayer_eq_gains', JSON.stringify(eqGains));
+  safeStorage.set('vkplayer_eq_preset', preset);
 }
 
 // --- Sleep Timer ---

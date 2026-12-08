@@ -43,7 +43,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37456;
-    public static final String APP_VERSION = "1.7.4";
+    public static final String APP_VERSION = "1.8.0";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
@@ -298,6 +298,12 @@ public class LocalServer {
                 Map<String, String> q = parseQuery(query);
                 String key = q.containsKey("key") ? q.get("key") : "";
                 streamCachedAudio(out, key, rangeHeader);
+                return;
+            }
+            if (path.equals("/api/audio_proxy")) {
+                Map<String, String> q = parseQuery(query);
+                String targetUrl = q.containsKey("url") ? q.get("url") : "";
+                proxyAudioStream(out, targetUrl, rangeHeader);
                 return;
             }
             if (path.equals("/api/download_mp3")) {
@@ -745,6 +751,70 @@ public class LocalServer {
             }
         }
         out.flush();
+    }
+
+    private void proxyAudioStream(OutputStream out, String targetUrl, String rangeHeader) {
+        if (targetUrl == null || (!targetUrl.startsWith("https://") && !targetUrl.startsWith("http://"))) {
+            try { sendResponse(out, 400, "text/plain", "Bad URL".getBytes(StandardCharsets.UTF_8), false); } catch (IOException ignored) {}
+            return;
+        }
+        HttpURLConnection conn = null;
+        try {
+            String current = targetUrl;
+            int code = 200;
+            for (int hops = 0; hops < 6; hops++) {
+                URL u = new URL(current);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("User-Agent", VK_UAS[0]);
+                if (rangeHeader != null && !rangeHeader.trim().isEmpty()) {
+                    conn.setRequestProperty("Range", rangeHeader.trim());
+                }
+                code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (loc == null || loc.isEmpty()) return;
+                    current = new URL(u, loc).toString();
+                    continue;
+                }
+                break;
+            }
+            if (conn == null) return;
+            String mime = conn.getContentType();
+            if (mime == null || mime.trim().isEmpty()) mime = "audio/mpeg";
+            String cl = conn.getHeaderField("Content-Length");
+            String cr = conn.getHeaderField("Content-Range");
+            String statusText = (code == 206) ? "Partial Content" : ((code >= 400) ? "Error" : "OK");
+            StringBuilder hdr = new StringBuilder();
+            hdr.append("HTTP/1.1 ").append(code).append(" ").append(statusText).append("\r\n");
+            hdr.append("Content-Type: ").append(mime).append("\r\n");
+            hdr.append("Accept-Ranges: bytes\r\n");
+            hdr.append("Access-Control-Allow-Origin: *\r\n");
+            hdr.append("Cache-Control: no-store\r\n");
+            if (cl != null && !cl.isEmpty()) hdr.append("Content-Length: ").append(cl).append("\r\n");
+            if (cr != null && !cr.isEmpty()) hdr.append("Content-Range: ").append(cr).append("\r\n");
+            hdr.append("Connection: close\r\n\r\n");
+            out.write(hdr.toString().getBytes(StandardCharsets.UTF_8));
+            out.flush();
+
+            try (InputStream is = (code >= 400) ? conn.getErrorStream() : conn.getInputStream()) {
+                if (is != null) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = is.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private String handleDownloadMp3(String body) {

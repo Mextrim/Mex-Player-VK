@@ -591,6 +591,148 @@ fn download_mp3_track(url: &str, artist: &str, title: &str, app_dir: &Path) -> s
     }
 }
 
+fn proxy_audio_stream(stream: &mut std::net::TcpStream, target_url: &str, range_header: Option<&str>) {
+    let u = target_url.trim();
+    if !u.starts_with("https://") && !u.starts_with("http://") {
+        send_http_response(stream, "text/plain; charset=utf-8", b"Bad URL");
+        return;
+    }
+
+    let mut cmd = hidden_command("curl.exe");
+    cmd.args([
+        "-sS",
+        "-L",
+        "--no-buffer",
+        "-i",
+        "--connect-timeout",
+        "12",
+        "-A",
+        "Marusia/1.76.1 (Android 14; ru)",
+    ]);
+    if let Some(rng) = range_header {
+        if !rng.trim().is_empty() {
+            cmd.args(["-H", &format!("Range: {}", rng.trim())]);
+        }
+    }
+    cmd.arg(u);
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::null());
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(_) => {
+            send_http_response(stream, "text/plain; charset=utf-8", b"Proxy spawn failed");
+            return;
+        }
+    };
+
+    if let Some(mut stdout) = child.stdout.take() {
+        let mut header_buf: Vec<u8> = Vec::with_capacity(4096);
+        let mut tmp = [0u8; 4096];
+        let mut status_code: u16 = 200;
+        let mut content_type = "audio/mpeg".to_string();
+        let mut content_length: Option<String> = None;
+        let mut content_range: Option<String> = None;
+        let mut leftover: Vec<u8> = Vec::new();
+
+        // Parse final HTTP response headers (skipping 3xx redirect blocks from curl -L -i)
+        'hdr_loop: loop {
+            match stdout.read(&mut tmp) {
+                Ok(0) => break,
+                Ok(n) => {
+                    header_buf.extend_from_slice(&tmp[..n]);
+                    loop {
+                        let sep_pos = header_buf
+                            .windows(4)
+                            .position(|w| w == b"\r\n\r\n");
+                        let Some(pos) = sep_pos else {
+                            if header_buf.len() > 65536 {
+                                break 'hdr_loop;
+                            }
+                            break;
+                        };
+                        let block = String::from_utf8_lossy(&header_buf[..pos]).into_owned();
+                        let rest = header_buf[pos + 4..].to_vec();
+                        header_buf = rest;
+
+                        let first_line = block.lines().next().unwrap_or("");
+                        let code = first_line
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|s| s.parse::<u16>().ok())
+                            .unwrap_or(200);
+
+                        if (300..400).contains(&code) || code == 100 {
+                            continue;
+                        }
+
+                        status_code = code;
+                        content_type = "audio/mpeg".to_string();
+                        content_length = None;
+                        content_range = None;
+                        for line in block.lines().skip(1) {
+                            if let Some((k, v)) = line.split_once(':') {
+                                let kl = k.trim().to_ascii_lowercase();
+                                let vv = v.trim();
+                                if kl == "content-type" && !vv.is_empty() {
+                                    content_type = vv.to_string();
+                                } else if kl == "content-length" && !vv.is_empty() {
+                                    content_length = Some(vv.to_string());
+                                } else if kl == "content-range" && !vv.is_empty() {
+                                    content_range = Some(vv.to_string());
+                                }
+                            }
+                        }
+                        leftover = header_buf;
+                        break 'hdr_loop;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+
+        let status_text = match status_code {
+            206 => "Partial Content",
+            404 => "Not Found",
+            403 => "Forbidden",
+            _ => "OK",
+        };
+        let mut resp_hdr = format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n",
+            status_code, status_text, content_type
+        );
+        if let Some(ref cl) = content_length {
+            resp_hdr.push_str(&format!("Content-Length: {}\r\n", cl));
+        }
+        if let Some(ref cr) = content_range {
+            resp_hdr.push_str(&format!("Content-Range: {}\r\n", cr));
+        }
+        resp_hdr.push_str("\r\n");
+
+        if stream.write_all(resp_hdr.as_bytes()).is_ok() {
+            let mut ok = true;
+            if !leftover.is_empty() && stream.write_all(&leftover).is_err() {
+                ok = false;
+            }
+            if ok {
+                let mut chunk = [0u8; 16384];
+                while let Ok(n) = stdout.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    if stream.write_all(&chunk[..n]).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = stream.flush();
+        }
+    }
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn send_http_response(stream: &mut std::net::TcpStream, content_type: &str, body: &[u8]) {
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store, no-cache, must-revalidate\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -1026,6 +1168,22 @@ fn start_obs_server(deps: ObsServerDeps) {
                         };
                         log_msg(&format!("[APP LOG] {}", body_str.trim()));
                         send_json_ok(&mut stream);
+                    } else if path.starts_with("/api/audio_proxy") {
+                        let qs = path.split('?').nth(1).unwrap_or("");
+                        let target_url = qs
+                            .split('&')
+                            .find_map(|kv| kv.strip_prefix("url="))
+                            .map(urlencoding_decode)
+                            .unwrap_or_default();
+                        let range_hdr = request.lines().find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            if k.trim().eq_ignore_ascii_case("range") {
+                                Some(v.trim().to_string())
+                            } else {
+                                None
+                            }
+                        });
+                        proxy_audio_stream(&mut stream, &target_url, range_hdr.as_deref());
                     } else if path.starts_with("/api/download_mp3") && method == "POST" {
                         let body_str = if let Some(idx) = request.find("\r\n\r\n") { &request[idx + 4..] } else { "" };
                         let payload = if let Ok(val) = serde_json::from_str::<serde_json::Value>(body_str.trim()) {

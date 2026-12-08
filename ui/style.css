@@ -5136,3 +5136,12 @@ body.android-app .vk-playlists-row {
   color: #ff4d6d;
   box-shadow: 0 0 12px rgba(255, 77, 109, 0.35);
 }
+
+.eq-db-val {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  min-height: 14px;
+  line-height: 14px;
+}
