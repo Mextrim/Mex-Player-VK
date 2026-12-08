@@ -6,7 +6,7 @@
   <title>Mex Player</title>
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="stylesheet" href="fontawesome.min.css">
-  <link rel="stylesheet" href="style.css?v=1.8.2">
+  <link rel="stylesheet" href="style.css?v=1.9.0">
 </head>
 <body>
 
@@ -32,7 +32,7 @@
           </svg>
         </div>
         <span class="brand-name">Mex Player</span>
-        <span class="badge-brand" id="titlebarVersionBadge">v1.8.2</span>
+        <span class="badge-brand" id="titlebarVersionBadge">v1.9.0</span>
       </div>
     </div>
 
@@ -839,6 +839,69 @@
           </div>
         </div>
 
+        <!-- Android Exclusive Perks Card -->
+        <div class="settings-card android-only-block" id="androidPerksCard" style="margin-bottom:20px">
+          <div class="settings-card-header">
+            <div class="settings-icon-badge" style="background:linear-gradient(135deg,#10b981,#0ea5e9)">
+              <i class="fa-solid fa-mobile-screen"></i>
+            </div>
+            <div>
+              <h3 class="settings-card-title">Фишки Android</h3>
+              <p class="settings-card-desc">Жесты, встряхивание, виброотклик, автопауза наушников и фоновая работа.</p>
+            </div>
+          </div>
+
+          <div class="settings-list">
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-bolt"></i> Встряхнуть → следующий трек</div>
+                <div class="setting-sub">Встряхните телефон во время игры, чтобы переключить на следующий трек</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="setAndroidShake" onchange="updateAndroidPerk('shakeToSkip', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-sun"></i> Не гасить экран (для авто)</div>
+                <div class="setting-sub">Экран не выключается, пока открыт Mex Player (удобно на подставке)</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="setAndroidKeepScreen" onchange="updateAndroidPerk('keepScreenOn', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-wave-square"></i> Виброотклик (Haptic)</div>
+                <div class="setting-sub">Мягкая вибрация при свайпах, переключении треков и лайках</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="setAndroidHaptic" checked onchange="updateAndroidPerk('haptic', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-battery-full"></i> Работа в фоне без ограничений</div>
+                <div class="setting-sub">Откройте настройки батареи и выберите «Нет ограничений» для Mex Player</div>
+              </div>
+              <button class="btn-ghost" style="padding:7px 12px;font-size:12px;white-space:nowrap" onclick="openAndroidBatterySettings()">
+                Настроить
+              </button>
+            </div>
+          </div>
+
+          <div class="android-gestures-hint">
+            <i class="fa-solid fa-headphones"></i>
+            <span>Автопауза при отключении наушников и умный AudioFocus включены · Свайп влево/вправо по мини-плееру и обложке переключает треки</span>
+          </div>
+        </div>
+
         <!-- Program Settings Card -->
         <div class="settings-card" style="margin-bottom:20px">
           <div class="settings-card-header">
@@ -941,7 +1004,7 @@
               <i class="fa-solid fa-cloud-arrow-down"></i>
             </div>
             <div style="flex:1">
-              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.8.2</span></h3>
+              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.9.0</span></h3>
               <p class="settings-card-desc" id="updateStatusText">Автоматическая проверка новых релизов на GitHub включена.</p>
             </div>
           </div>
@@ -1222,6 +1285,24 @@
           <button class="ctrl-btn" onclick="nextTrack()"><i class="fa-solid fa-forward-step"></i></button>
           <button class="ctrl-btn" id="btnNpRepeat" onclick="toggleRepeat()"><i class="fa-solid fa-repeat"></i></button>
         </div>
+        <div class="np-extra-actions">
+          <button class="np-pill-btn" id="btnNpLike" onclick="toggleCurrentFavorite()" title="Нравится">
+            <i class="fa-regular fa-heart" id="npLikeIcon"></i>
+            <span>Нравится</span>
+          </button>
+          <button class="np-pill-btn android-only" id="btnNpCache" onclick="toggleCurrentCache()" title="Сохранить в офлайн-кэш">
+            <i class="fa-solid fa-cloud-arrow-down" id="npCacheIcon"></i>
+            <span id="npCacheLabel">В кэш</span>
+          </button>
+          <button class="np-pill-btn" id="btnNpDownload" onclick="downloadCurrentTrack()" title="Скачать MP3">
+            <i class="fa-solid fa-download"></i>
+            <span>MP3</span>
+          </button>
+          <button class="np-pill-btn android-only" onclick="shareCurrentTrack()" title="Поделиться треком">
+            <i class="fa-solid fa-share-nodes"></i>
+            <span>Поделиться</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -1379,6 +1460,6 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=1.8.2"></script>
+  <script src="app.js?v=1.9.0"></script>
 </body>
 </html>

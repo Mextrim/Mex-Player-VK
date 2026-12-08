@@ -11,14 +11,25 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -41,8 +52,17 @@ public class MainActivity extends Activity {
     WebView webView;
     LocalServer localServer;
     volatile boolean isAudioPlaying = false;
+    volatile boolean shakeToSkipEnabled = false;
+    volatile boolean hapticEnabled = true;
+    volatile boolean pausedByFocusLoss = false;
     private MediaCmdReceiver mediaReceiver;
     private UpdateDownloadReceiver updateReceiver;
+    private NoisyReceiver noisyReceiver;
+    private AudioManager audioManager;
+    private AudioFocusListener focusListener;
+    private AudioFocusRequest focusRequest;
+    private SensorManager sensorManager;
+    private ShakeListener shakeListener;
     volatile long pendingUpdateDownloadId = -1L;
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
@@ -91,6 +111,20 @@ public class MainActivity extends Activity {
         } else {
             registerReceiver(updateReceiver, uf);
         }
+
+        // Auto-pause when Bluetooth or wired headphones disconnect
+        noisyReceiver = new NoisyReceiver(this);
+        IntentFilter nf = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(noisyReceiver, nf, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(noisyReceiver, nf);
+        }
+
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        focusListener = new AudioFocusListener(this);
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        shakeListener = new ShakeListener(this);
     }
 
     private void requestNeededPermissions() {
@@ -330,6 +364,12 @@ public class MainActivity extends Activity {
             try { unregisterReceiver(updateReceiver); } catch (Exception ignored) {}
             updateReceiver = null;
         }
+        if (noisyReceiver != null) {
+            try { unregisterReceiver(noisyReceiver); } catch (Exception ignored) {}
+            noisyReceiver = null;
+        }
+        setShakeEnabledInternal(false);
+        abandonAudioFocusInternal();
         Intent svc = new Intent(this, AudioService.class);
         stopService(svc);
         if (webView != null) {
@@ -460,6 +500,37 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setShakeToSkip(boolean enabled) {
+            activity.runOnUiThread(new ShakeToggleRunnable(activity, enabled));
+        }
+
+        @JavascriptInterface
+        public void setKeepScreenOn(boolean enabled) {
+            activity.runOnUiThread(new KeepScreenRunnable(activity, enabled));
+        }
+
+        @JavascriptInterface
+        public void setHapticEnabled(boolean enabled) {
+            activity.hapticEnabled = enabled;
+        }
+
+        @JavascriptInterface
+        public void vibrateTick() {
+            if (!activity.hapticEnabled) return;
+            activity.doHapticTick();
+        }
+
+        @JavascriptInterface
+        public void shareTrack(String title, String text) {
+            activity.runOnUiThread(new ShareTrackRunnable(activity, title, text));
+        }
+
+        @JavascriptInterface
+        public void openBatterySettings() {
+            activity.runOnUiThread(new BatterySettingsRunnable(activity));
+        }
+
+        @JavascriptInterface
         public void updatePlayback(String title, String artist, boolean playing, boolean isRadio) {
             updatePlaybackFull(title, artist, playing, isRadio, "", 0L);
         }
@@ -467,6 +538,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void updatePlaybackFull(String title, String artist, boolean playing, boolean isRadio, String cover, long durationSec) {
             activity.isAudioPlaying = playing;
+            if (playing) {
+                activity.requestAudioFocusInternal();
+            } else {
+                activity.abandonAudioFocusInternal();
+            }
             Intent svc = new Intent(activity, AudioService.class);
             svc.putExtra(AudioService.EXTRA_TITLE, title);
             svc.putExtra(AudioService.EXTRA_ARTIST, artist);
@@ -507,6 +583,222 @@ public class MainActivity extends Activity {
                 super.onWindowVisibilityChanged(View.VISIBLE);
             } else {
                 super.onWindowVisibilityChanged(visibility);
+            }
+        }
+    }
+
+    void requestAudioFocusInternal() {
+        if (audioManager == null || focusListener == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (focusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                    focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setAcceptsDelayedFocusGain(true)
+                        .setOnAudioFocusChangeListener(focusListener)
+                        .build();
+                }
+                audioManager.requestAudioFocus(focusRequest);
+            } else {
+                audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void abandonAudioFocusInternal() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
+                audioManager.abandonAudioFocusRequest(focusRequest);
+            } else if (focusListener != null) {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void setShakeEnabledInternal(boolean enabled) {
+        shakeToSkipEnabled = enabled;
+        if (sensorManager == null || shakeListener == null) return;
+        try {
+            sensorManager.unregisterListener(shakeListener);
+            if (enabled) {
+                Sensor accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                if (accel != null) {
+                    sensorManager.registerListener(shakeListener, accel, SensorManager.SENSOR_DELAY_UI);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void doHapticTick() {
+        try {
+            Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib != null && vib.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    vib.vibrate(VibrationEffect.createOneShot(16, VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    vib.vibrate(16);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void pauseWebViewAudio(String reasonToast) {
+        if (webView == null) return;
+        String js = "if (typeof audio !== 'undefined' && audio && !audio.paused) { audio.pause(); if (typeof isPlaying !== 'undefined') isPlaying = false; if (typeof updatePlayerUI === 'function') updatePlayerUI(); if (typeof syncTrackState === 'function') syncTrackState(false, true);"
+            + (reasonToast != null ? (" if (typeof showToast === 'function') showToast('" + reasonToast + "', 'fa-solid fa-headphones');") : "")
+            + " }";
+        webView.evaluateJavascript(js, null);
+    }
+
+    private static class NoisyReceiver extends BroadcastReceiver {
+        private final MainActivity act;
+        NoisyReceiver(MainActivity act) { this.act = act; }
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                act.pauseWebViewAudio("Наушники отключены — пауза");
+            }
+        }
+    }
+
+    private static class AudioFocusListener implements AudioManager.OnAudioFocusChangeListener {
+        private final MainActivity act;
+        AudioFocusListener(MainActivity act) { this.act = act; }
+        @Override
+        public void onAudioFocusChange(int focusChange) {
+            if (act.webView == null) return;
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                if (act.isAudioPlaying) {
+                    act.pausedByFocusLoss = (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+                    act.runOnUiThread(new FocusPauseRunnable(act));
+                }
+            } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                act.runOnUiThread(new DuckRunnable(act, true));
+            } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+                act.runOnUiThread(new DuckRunnable(act, false));
+                if (act.pausedByFocusLoss) {
+                    act.pausedByFocusLoss = false;
+                    act.runOnUiThread(new FocusResumeRunnable(act));
+                }
+            }
+        }
+    }
+
+    private static class FocusPauseRunnable implements Runnable {
+        private final MainActivity act;
+        FocusPauseRunnable(MainActivity act) { this.act = act; }
+        @Override public void run() { act.pauseWebViewAudio(null); }
+    }
+
+    private static class FocusResumeRunnable implements Runnable {
+        private final MainActivity act;
+        FocusResumeRunnable(MainActivity act) { this.act = act; }
+        @Override public void run() {
+            if (act.webView != null) {
+                act.webView.evaluateJavascript("if (typeof audio !== 'undefined' && audio && audio.paused && typeof togglePlay === 'function') { togglePlay(); }", null);
+            }
+        }
+    }
+
+    private static class DuckRunnable implements Runnable {
+        private final MainActivity act;
+        private final boolean duck;
+        DuckRunnable(MainActivity act, boolean duck) { this.act = act; this.duck = duck; }
+        @Override public void run() {
+            if (act.webView != null) {
+                String js = duck
+                    ? "if (typeof audio !== 'undefined' && audio) { audio.volume = Math.min(audio.volume, 0.25); }"
+                    : "if (typeof audio !== 'undefined' && audio && typeof volume !== 'undefined') { audio.volume = isMuted ? 0 : volume; }";
+                act.webView.evaluateJavascript(js, null);
+            }
+        }
+    }
+
+    private static class ShakeListener implements SensorEventListener {
+        private final MainActivity act;
+        private long lastShakeMs = 0L;
+        ShakeListener(MainActivity act) { this.act = act; }
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (!act.shakeToSkipEnabled || !act.isAudioPlaying || event == null || event.values == null || event.values.length < 3) return;
+            float gx = event.values[0] / SensorManager.GRAVITY_EARTH;
+            float gy = event.values[1] / SensorManager.GRAVITY_EARTH;
+            float gz = event.values[2] / SensorManager.GRAVITY_EARTH;
+            double gForce = Math.sqrt(gx * gx + gy * gy + gz * gz);
+            long now = System.currentTimeMillis();
+            if (gForce > 2.45 && (now - lastShakeMs) > 1400L) {
+                lastShakeMs = now;
+                act.doHapticTick();
+                act.runOnUiThread(new ShakeNextRunnable(act));
+            }
+        }
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    }
+
+    private static class ShakeNextRunnable implements Runnable {
+        private final MainActivity act;
+        ShakeNextRunnable(MainActivity act) { this.act = act; }
+        @Override public void run() {
+            if (act.webView != null) {
+                act.webView.evaluateJavascript("if (typeof nextTrack === 'function') { nextTrack(); if (typeof showToast === 'function') showToast('Встряхивание: следующий трек', 'fa-solid fa-forward-step'); }", null);
+            }
+        }
+    }
+
+    private static class ShakeToggleRunnable implements Runnable {
+        private final MainActivity act;
+        private final boolean enabled;
+        ShakeToggleRunnable(MainActivity act, boolean enabled) { this.act = act; this.enabled = enabled; }
+        @Override public void run() { act.setShakeEnabledInternal(enabled); }
+    }
+
+    private static class KeepScreenRunnable implements Runnable {
+        private final MainActivity act;
+        private final boolean enabled;
+        KeepScreenRunnable(MainActivity act, boolean enabled) { this.act = act; this.enabled = enabled; }
+        @Override public void run() {
+            Window w = act.getWindow();
+            if (w == null) return;
+            if (enabled) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private static class ShareTrackRunnable implements Runnable {
+        private final MainActivity act;
+        private final String title;
+        private final String text;
+        ShareTrackRunnable(MainActivity act, String title, String text) { this.act = act; this.title = title; this.text = text; }
+        @Override public void run() {
+            try {
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_SUBJECT, title != null ? title : "Mex Player");
+                i.putExtra(Intent.EXTRA_TEXT, text != null ? text : "");
+                act.startActivity(Intent.createChooser(i, "Поделиться треком"));
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private static class BatterySettingsRunnable implements Runnable {
+        private final MainActivity act;
+        BatterySettingsRunnable(MainActivity act) { this.act = act; }
+        @Override public void run() {
+            try {
+                Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                act.startActivity(i);
+            } catch (Exception e) {
+                try {
+                    Intent i2 = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + act.getPackageName()));
+                    i2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    act.startActivity(i2);
+                } catch (Exception ignored) {}
             }
         }
     }

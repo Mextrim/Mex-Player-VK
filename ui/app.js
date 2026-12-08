@@ -1462,6 +1462,7 @@ function isTrackPlayable(track) {
 
 function nextTrack() {
   if (currentPlaylist.length === 0) return;
+  hapticTick();
   const total = currentPlaylist.length;
   for (let attempt = 0; attempt < total; attempt++) {
     if (isShuffle) {
@@ -1483,6 +1484,7 @@ function nextTrack() {
 
 function prevTrack() {
   if (currentPlaylist.length === 0) return;
+  hapticTick();
   if (audio.currentTime > 3) {
     audio.currentTime = 0;
     return;
@@ -4571,6 +4573,27 @@ function updateNowPlayingOverlay() {
   const overlayEl = document.getElementById('nowPlayingOverlay');
   const radioMode = isCurrentTrackRadio();
   if (overlayEl) overlayEl.classList.toggle('radio-mode', radioMode);
+  const npLikeBtn = document.getElementById('btnNpLike');
+  const npLikeIcon = document.getElementById('npLikeIcon');
+  const isFavNow = radioMode
+    ? isRadioFavorite(currentTrack)
+    : favoriteTracks.some(t => t.id === currentTrack.id || (t.title === currentTrack.title && t.artist === currentTrack.artist));
+  if (npLikeBtn) npLikeBtn.classList.toggle('active', isFavNow);
+  if (npLikeIcon) npLikeIcon.className = isFavNow ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
+
+  const npCacheBtn = document.getElementById('btnNpCache');
+  const npCacheIcon = document.getElementById('npCacheIcon');
+  const npCacheLabel = document.getElementById('npCacheLabel');
+  if (npCacheBtn) {
+    const canCache = !radioMode && !String(currentTrack.id || '').startsWith('local-');
+    npCacheBtn.style.display = (canCache && (window.MexAndroid || document.body.classList.contains('android-app'))) ? 'inline-flex' : 'none';
+    const cached = canCache && isTrackCached(currentTrack);
+    npCacheBtn.classList.toggle('active', cached);
+    if (npCacheIcon) npCacheIcon.className = cached ? 'fa-solid fa-circle-check' : 'fa-solid fa-cloud-arrow-down';
+    if (npCacheLabel) npCacheLabel.textContent = cached ? 'В кэше' : 'В кэш';
+  }
+  const npDlBtn = document.getElementById('btnNpDownload');
+  if (npDlBtn) npDlBtn.style.display = radioMode ? 'none' : 'inline-flex';
   if (!radioMode) {
     const dur = getEffectiveAudioDuration();
     const ratio = dur > 0 ? Math.max(0, Math.min(100, (audio.currentTime / dur) * 100)) : 0;
@@ -4689,6 +4712,8 @@ function initApp() {
       syncPlaybackModeUI();
       updateFavRadioBadges();
       renderFavRadioGrid();
+      initAndroidPerks();
+      bindAndroidSwipeGestures();
       loadVkCharts('top100');
       loadSavedSession();
       loadCachedTracks(true);
@@ -4877,6 +4902,120 @@ async function installAppUpdate() {
     if (btnBanner) { btnBanner.disabled = false; btnBanner.textContent = 'Обновить'; }
     showToast('Не удалось автообновить — откройте релиз на GitHub', 'fa-solid fa-triangle-exclamation');
   }
+}
+
+// --- Android Native Perks (Shake, Keep Screen On, Haptic, Share, Battery, Swipe Gestures) ---
+let androidPerks = { shakeToSkip: false, keepScreenOn: false, haptic: true };
+
+function hapticTick() {
+  try {
+    if (window.MexAndroid && window.MexAndroid.vibrateTick && androidPerks.haptic !== false) {
+      window.MexAndroid.vibrateTick();
+    }
+  } catch (_) {}
+}
+
+function initAndroidPerks() {
+  try {
+    const saved = JSON.parse(safeStorage.get('vkplayer_android_perks') || 'null');
+    if (saved && typeof saved === 'object') {
+      androidPerks = { ...androidPerks, ...saved };
+    }
+  } catch (_) {}
+  const elShake = document.getElementById('setAndroidShake');
+  const elKeep = document.getElementById('setAndroidKeepScreen');
+  const elHap = document.getElementById('setAndroidHaptic');
+  if (elShake) elShake.checked = !!androidPerks.shakeToSkip;
+  if (elKeep) elKeep.checked = !!androidPerks.keepScreenOn;
+  if (elHap) elHap.checked = androidPerks.haptic !== false;
+
+  if (window.MexAndroid) {
+    try {
+      if (window.MexAndroid.setShakeToSkip) window.MexAndroid.setShakeToSkip(!!androidPerks.shakeToSkip);
+      if (window.MexAndroid.setKeepScreenOn) window.MexAndroid.setKeepScreenOn(!!androidPerks.keepScreenOn);
+      if (window.MexAndroid.setHapticEnabled) window.MexAndroid.setHapticEnabled(androidPerks.haptic !== false);
+    } catch (_) {}
+  }
+}
+
+function updateAndroidPerk(key, val) {
+  androidPerks[key] = !!val;
+  safeStorage.set('vkplayer_android_perks', JSON.stringify(androidPerks));
+  if (window.MexAndroid) {
+    try {
+      if (key === 'shakeToSkip' && window.MexAndroid.setShakeToSkip) {
+        window.MexAndroid.setShakeToSkip(!!val);
+        showToast(val ? 'Встряхивание включено — потрясите телефон для смены трека' : 'Встряхивание отключено', 'fa-solid fa-bolt');
+      } else if (key === 'keepScreenOn' && window.MexAndroid.setKeepScreenOn) {
+        window.MexAndroid.setKeepScreenOn(!!val);
+        showToast(val ? 'Режим «Не гасить экран» включён' : 'Режим «Не гасить экран» выключен', 'fa-solid fa-sun');
+      } else if (key === 'haptic' && window.MexAndroid.setHapticEnabled) {
+        window.MexAndroid.setHapticEnabled(!!val);
+        if (val) hapticTick();
+      }
+    } catch (_) {}
+  }
+}
+
+function openAndroidBatterySettings() {
+  if (window.MexAndroid && window.MexAndroid.openBatterySettings) {
+    window.MexAndroid.openBatterySettings();
+  }
+}
+
+function shareCurrentTrack() {
+  if (!currentTrack) return;
+  hapticTick();
+  const isRadio = isCurrentTrackRadio();
+  const text = isRadio
+    ? `Слушаю радио «${currentTrack.title}» в Mex Player`
+    : `Слушаю «${currentTrack.artist} — ${currentTrack.title}» в Mex Player`;
+  if (window.MexAndroid && window.MexAndroid.shareTrack) {
+    window.MexAndroid.shareTrack(currentTrack.title || 'Mex Player', text);
+  } else if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).then(() => showToast('Скопировано в буфер обмена', 'fa-solid fa-share-nodes')).catch(() => {});
+  }
+}
+
+function toggleCurrentCache() {
+  if (!currentTrack || isCurrentTrackRadio()) return;
+  hapticTick();
+  toggleCacheTrack(null, currentTrack, document.getElementById('btnNpCache')).then(() => {
+    updateNowPlayingOverlay();
+  });
+}
+
+function bindAndroidSwipeGestures() {
+  const attachHorizontalSwipe = (el, allowDownClose = false) => {
+    if (!el || el.dataset.swipeBound) return;
+    el.dataset.swipeBound = '1';
+    let sx = 0, sy = 0, tracking = false;
+    el.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      if (e.target.closest('.seekbar-container') || e.target.closest('input') || e.target.closest('button')) return;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      tracking = true;
+    }, { passive: true });
+    el.addEventListener('touchend', (e) => {
+      if (!tracking || !e.changedTouches || !e.changedTouches[0]) return;
+      tracking = false;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (allowDownClose && dy > 85 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+        hapticTick();
+        toggleNowPlayingView(false);
+        return;
+      }
+      if (Math.abs(dx) > 58 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+        if (dx < 0) nextTrack();
+        else prevTrack();
+      }
+    }, { passive: true });
+  };
+
+  attachHorizontalSwipe(document.querySelector('.player-bar'), false);
+  attachHorizontalSwipe(document.getElementById('nowPlayingOverlay'), true);
 }
 
 if (document.readyState === 'loading') {
