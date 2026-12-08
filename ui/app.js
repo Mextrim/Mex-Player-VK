@@ -100,12 +100,25 @@ function ipcSend(action, payload = {}) {
         return;
       }
       if (action === 'track_state') {
-        window.MexAndroid.updatePlayback(
-          String(payload.title || 'Mex Player'),
-          String(payload.artist || ''),
-          !!payload.is_playing,
-          !!payload.is_radio
-        );
+        const cov = String(payload.cover || '');
+        const durSec = Math.round(Number(payload.duration) || 0);
+        if (window.MexAndroid.updatePlaybackFull) {
+          window.MexAndroid.updatePlaybackFull(
+            String(payload.title || 'Mex Player'),
+            String(payload.artist || ''),
+            !!payload.is_playing,
+            !!payload.is_radio,
+            cov,
+            durSec
+          );
+        } else {
+          window.MexAndroid.updatePlayback(
+            String(payload.title || 'Mex Player'),
+            String(payload.artist || ''),
+            !!payload.is_playing,
+            !!payload.is_radio
+          );
+        }
         return;
       }
     } catch (_) {}

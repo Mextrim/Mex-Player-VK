@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         localServer = new LocalServer(this);
         localServer.start();
 
-        webView = new WebView(this);
+        webView = new BackgroundWebView(this);
         webView.setBackgroundColor(Color.parseColor("#0c0d14"));
 
         WebSettings ws = webView.getSettings();
@@ -299,6 +299,28 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (webView != null && isAudioPlaying) {
+            try {
+                webView.onResume();
+                webView.resumeTimers();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            try {
+                webView.onResume();
+                webView.resumeTimers();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         if (mediaReceiver != null) {
             try { unregisterReceiver(mediaReceiver); } catch (Exception ignored) {}
@@ -439,10 +461,17 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void updatePlayback(String title, String artist, boolean playing, boolean isRadio) {
+            updatePlaybackFull(title, artist, playing, isRadio, "", 0L);
+        }
+
+        @JavascriptInterface
+        public void updatePlaybackFull(String title, String artist, boolean playing, boolean isRadio, String cover, long durationSec) {
             activity.isAudioPlaying = playing;
             Intent svc = new Intent(activity, AudioService.class);
             svc.putExtra(AudioService.EXTRA_TITLE, title);
             svc.putExtra(AudioService.EXTRA_ARTIST, artist);
+            svc.putExtra(AudioService.EXTRA_COVER, cover != null ? cover : "");
+            svc.putExtra(AudioService.EXTRA_DURATION, durationSec > 0 ? durationSec * 1000L : 0L);
             svc.putExtra(AudioService.EXTRA_PLAYING, playing);
             svc.putExtra(AudioService.EXTRA_RADIO, isRadio);
             try {
@@ -463,6 +492,22 @@ public class MainActivity extends Activity {
                 autoSync.putExtra(AudioService.EXTRA_RADIO, isRadio);
                 activity.startService(autoSync);
             } catch (Exception ignored) {}
+        }
+    }
+
+    private static class BackgroundWebView extends WebView {
+        private final MainActivity host;
+        BackgroundWebView(MainActivity act) {
+            super(act);
+            this.host = act;
+        }
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            if (visibility != View.VISIBLE && host != null && host.isAudioPlaying) {
+                super.onWindowVisibilityChanged(View.VISIBLE);
+            } else {
+                super.onWindowVisibilityChanged(visibility);
+            }
         }
     }
 
