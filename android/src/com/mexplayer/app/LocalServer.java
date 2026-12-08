@@ -5,6 +5,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.res.AssetManager;
 import android.database.Cursor;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -42,7 +43,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37456;
-    public static final String APP_VERSION = "1.6.1";
+    public static final String APP_VERSION = "1.6.2";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
@@ -299,7 +300,8 @@ public class LocalServer {
             String assetRel = "www" + path;
             byte[] data = readAsset(assetRel);
             if (data != null) {
-                sendResponse(out, 200, mimeForPath(path), data, true);
+                boolean cacheable = !(path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".html"));
+                sendResponse(out, 200, mimeForPath(path), data, cacheable);
             } else {
                 sendResponse(out, 404, "text/plain; charset=utf-8", "Not found".getBytes(StandardCharsets.UTF_8), false);
             }
@@ -757,12 +759,30 @@ public class LocalServer {
                     res.put("error", "Нет прямой ссылки для скачивания MP3");
                     return res.toString();
                 }
+                if (url.toLowerCase().contains(".m3u8")) {
+                    res.put("ok", false);
+                    res.put("error", "Трек доступен только в HLS-потоке (.m3u8)");
+                    return res.toString();
+                }
                 tmp = new File(context.getCacheDir(), "dl_" + System.currentTimeMillis() + ".mp3");
                 long sz = downloadUrlToFile(url, tmp);
-                if (sz < 1024) {
+                if (sz < 4096) {
                     res.put("ok", false);
-                    res.put("error", "Не удалось скачать MP3");
+                    res.put("error", "Не удалось скачать MP3 (файл пуст)");
                     return res.toString();
+                }
+                byte[] head = new byte[64];
+                int hLen;
+                try (FileInputStream hfis = new FileInputStream(tmp)) {
+                    hLen = hfis.read(head);
+                }
+                if (hLen > 0) {
+                    String headStr = new String(head, 0, hLen, StandardCharsets.ISO_8859_1).toLowerCase();
+                    if (headStr.contains("#extm3u") || headStr.contains("<html") || headStr.contains("<!doctype")) {
+                        res.put("ok", false);
+                        res.put("error", "Сервер вернул не MP3 (обновите аудиозаписи VK)");
+                        return res.toString();
+                    }
                 }
                 sourceFile = tmp;
             }
@@ -774,7 +794,20 @@ public class LocalServer {
                 cv.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
                 cv.put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg");
                 cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Mex Player");
-                Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                Uri uri = null;
+                try {
+                    uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                } catch (Exception ignored) {}
+                if (uri == null) {
+                    ContentValues cvRoot = new ContentValues();
+                    cvRoot.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+                    cvRoot.put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg");
+                    cvRoot.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cvRoot);
+                    savedPath = "Download/" + filename;
+                } else {
+                    savedPath = "Download/Mex Player/" + filename;
+                }
                 if (uri == null) throw new IOException("MediaStore insert failed");
                 try (InputStream is = new FileInputStream(sourceFile);
                      OutputStream os = context.getContentResolver().openOutputStream(uri)) {
@@ -783,10 +816,13 @@ public class LocalServer {
                     int n;
                     while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
                 }
-                savedPath = "Download/Mex Player/" + filename;
             } else {
                 File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Mex Player");
-                if (!dir.exists()) dir.mkdirs();
+                if (!dir.exists() && !dir.mkdirs()) {
+                    dir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC);
+                    if (dir != null && !dir.exists()) dir.mkdirs();
+                }
+                if (dir == null) throw new IOException("No writable storage directory");
                 File outFile = new File(dir, filename);
                 try (InputStream is = new FileInputStream(sourceFile);
                      FileOutputStream fos = new FileOutputStream(outFile)) {
@@ -794,6 +830,9 @@ public class LocalServer {
                     int n;
                     while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
                 }
+                try {
+                    MediaScannerConnection.scanFile(context, new String[]{ outFile.getAbsolutePath() }, new String[]{ "audio/mpeg" }, null);
+                } catch (Exception ignored) {}
                 savedPath = outFile.getAbsolutePath();
             }
 

@@ -248,7 +248,7 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (webView != null) {
             webView.evaluateJavascript(
-                "(function(){var np=document.getElementById('nowPlayingOverlay');if(np&&np.classList.contains('open')){toggleNowPlayingView(false);return 'handled';}var q=document.getElementById('queueDrawer');if(q&&q.classList.contains('open')){toggleQueueDrawer(false);return 'handled';}var m=document.querySelector('.modal-overlay.open');if(m){m.classList.remove('open');return 'handled';}if(typeof lastActiveTab!=='undefined'&&lastActiveTab!=='home'){switchTab('home');return 'handled';}return 'exit';})()",
+                "(function(){var dl=document.getElementById('downloadStatusPill');if(dl&&dl.classList.contains('visible')){if(typeof hideDownloadPill==='function')hideDownloadPill();return 'handled';}var np=document.getElementById('nowPlayingOverlay');if(np&&np.classList.contains('open')){toggleNowPlayingView(false);return 'handled';}var q=document.getElementById('queueDrawer');if(q&&q.classList.contains('open')){toggleQueueDrawer(false);return 'handled';}var m=document.querySelector('.modal-overlay.active, .modal-overlay.open');if(m){m.classList.remove('active');m.classList.remove('open');return 'handled';}if(typeof lastActiveTab!=='undefined'&&lastActiveTab!=='home'){switchTab('home');return 'handled';}return 'exit';})()",
                 value -> {
                     if (value == null || !value.contains("handled")) {
                         moveTaskToBack(true);

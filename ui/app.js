@@ -96,11 +96,7 @@ function ipcSend(action, payload = {}) {
         return;
       }
       if (action === 'save_track' && payload.url) {
-        if (window.MexAndroid.downloadTrack) {
-          window.MexAndroid.downloadTrack(String(payload.url), String(payload.filename || payload.title || 'MexPlayer_track.mp3'));
-        } else {
-          window.MexAndroid.openExternalUrl(String(payload.url));
-        }
+        // Native MP3 download is handled via /api/download_mp3
         return;
       }
       if (action === 'track_state') {
@@ -3308,6 +3304,49 @@ function openDownloadsFolder() {
   fetch('http://127.0.0.1:37456/api/open_downloads_dir', { method: 'POST' }).catch(() => {});
 }
 
+let dlPillHideTimer = null;
+
+function showDownloadPill(state, title, subtitle, showFolderBtn = false) {
+  const pill = document.getElementById('downloadStatusPill');
+  const iconEl = document.getElementById('dlPillIcon');
+  const titleEl = document.getElementById('dlPillTitle');
+  const subEl = document.getElementById('dlPillSub');
+  const dirBtn = document.getElementById('dlPillOpenDir');
+  if (!pill) return;
+
+  if (dlPillHideTimer) {
+    clearTimeout(dlPillHideTimer);
+    dlPillHideTimer = null;
+  }
+
+  pill.classList.remove('state-loading', 'state-done', 'state-error');
+  pill.classList.add('visible', `state-${state}`);
+  if (iconEl) {
+    if (state === 'loading') iconEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+    else if (state === 'done') iconEl.innerHTML = '<i class="fa-solid fa-circle-check"></i>';
+    else iconEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i>';
+  }
+  if (titleEl) titleEl.textContent = title || 'Скачивание MP3';
+  if (subEl) subEl.textContent = subtitle || '';
+  if (dirBtn) {
+    const isPc = !(window.MexAndroid || document.body.classList.contains('android-app'));
+    dirBtn.style.display = (isPc && showFolderBtn) ? 'inline-flex' : 'none';
+  }
+
+  if (state === 'done' || state === 'error') {
+    dlPillHideTimer = setTimeout(() => hideDownloadPill(), state === 'done' ? 6000 : 4500);
+  }
+}
+
+function hideDownloadPill() {
+  const pill = document.getElementById('downloadStatusPill');
+  if (dlPillHideTimer) {
+    clearTimeout(dlPillHideTimer);
+    dlPillHideTimer = null;
+  }
+  if (pill) pill.classList.remove('visible');
+}
+
 // Download Track as real MP3 (PC -> Music\Mex Player, Android -> Download/Mex Player)
 async function downloadTrack(e, track, btnEl) {
   if (e) e.stopPropagation();
@@ -3321,11 +3360,12 @@ async function downloadTrack(e, track, btnEl) {
     showToast('Ссылка на MP3 недоступна для этого трека', 'fa-solid fa-triangle-exclamation');
     return;
   }
+  const trackLabel = `${track.artist || 'Неизвестный'} — ${track.title || 'Трек'}`;
   if (btnEl) {
     btnEl.disabled = true;
     btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
   }
-  showToast(`Скачиваем MP3: ${track.artist} — ${track.title}...`, 'fa-solid fa-download');
+  showDownloadPill('loading', 'Скачивание MP3...', trackLabel, false);
   try {
     const resp = await fetch('http://127.0.0.1:37456/api/download_mp3', {
       method: 'POST',
@@ -3339,10 +3379,10 @@ async function downloadTrack(e, track, btnEl) {
     });
     const data = await resp.json();
     if (data && data.ok) {
-      const where = (window.MexAndroid || document.body.classList.contains('android-app'))
-        ? 'Загрузки / Mex Player'
-        : 'Музыка \\ Mex Player';
-      showToast(`Сохранено MP3 (${where}): ${data.filename}`, 'fa-solid fa-circle-check');
+      const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
+      const where = isAndroid ? 'Download / Mex Player' : 'Музыка \\ Mex Player';
+      const sz = data.size ? ` (${formatBytesMb(data.size)})` : '';
+      showDownloadPill('done', `MP3 сохранён${sz}`, `${data.filename} • ${where}`, !isAndroid);
       if (btnEl) {
         btnEl.innerHTML = '<i class="fa-solid fa-check"></i>';
         btnEl.classList.add('downloaded');
@@ -3352,11 +3392,12 @@ async function downloadTrack(e, track, btnEl) {
         }, 2500);
       }
     } else {
-      showToast(`Ошибка скачивания: ${(data && data.error) || 'не удалось сохранить'}`, 'fa-solid fa-triangle-exclamation');
+      const errMsg = (data && data.error) || 'не удалось сохранить MP3';
+      showDownloadPill('error', 'Ошибка скачивания MP3', errMsg, false);
       if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-download"></i>';
     }
   } catch (err) {
-    showToast('Не удалось скачать MP3', 'fa-solid fa-triangle-exclamation');
+    showDownloadPill('error', 'Ошибка скачивания MP3', 'Проверьте подключение к сети', false);
     if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-download"></i>';
   } finally {
     if (btnEl) btnEl.disabled = false;
@@ -3365,7 +3406,8 @@ async function downloadTrack(e, track, btnEl) {
 
 function downloadCurrentTrack() {
   if (currentTrack) {
-    downloadTrack(null, currentTrack, null);
+    const btn = document.getElementById('btnDownloadCurrent');
+    downloadTrack(null, currentTrack, btn);
   }
 }
 
@@ -3391,7 +3433,10 @@ function showToast(message, icon = 'fa-solid fa-circle-check', force = false) {
   if (!container) return;
   const toast = document.createElement('div');
   toast.className = 'toast';
+  toast.style.cursor = 'pointer';
+  toast.title = 'Нажмите, чтобы скрыть';
   toast.innerHTML = `<i class="${icon}"></i> <span>${message}</span>`;
+  toast.onclick = () => toast.remove();
   container.appendChild(toast);
   setTimeout(() => {
     toast.style.animation = 'toastOut 0.3s forwards';
@@ -3747,8 +3792,13 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyF') {
     toggleMiniPlayer();
   } else if (e.code === 'Escape') {
+    hideDownloadPill();
+    closeRadioQualityMenu();
     toggleNowPlayingView(false);
     toggleQueueDrawer(false);
+    document.querySelectorAll('.modal-overlay.active, .modal-overlay.open').forEach(m => {
+      m.classList.remove('active', 'open');
+    });
   }
 });
 
@@ -4111,7 +4161,7 @@ function initApp() {
       setupEqualizerUI();
       loadVkCharts('top100');
       loadSavedSession();
-      loadCachedTracks(false);
+      loadCachedTracks(true);
       bindSeekbarDrag('seekbarContainer');
       bindSeekbarDrag('npSeekbarContainer');
 

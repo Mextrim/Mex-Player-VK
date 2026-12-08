@@ -6,7 +6,7 @@
   <title>Mex Player</title>
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="stylesheet" href="fontawesome.min.css">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=1.6.2">
 </head>
 <body>
 
@@ -32,7 +32,7 @@
           </svg>
         </div>
         <span class="brand-name">Mex Player</span>
-        <span class="badge-brand" id="titlebarVersionBadge">v1.6.1</span>
+        <span class="badge-brand" id="titlebarVersionBadge">v1.6.2</span>
       </div>
     </div>
 
@@ -869,7 +869,7 @@
               <i class="fa-solid fa-cloud-arrow-down"></i>
             </div>
             <div style="flex:1">
-              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.6.1</span></h3>
+              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v1.6.2</span></h3>
               <p class="settings-card-desc" id="updateStatusText">Автоматическая проверка новых релизов на GitHub включена.</p>
             </div>
           </div>
@@ -1012,7 +1012,7 @@
         <button class="track-act-btn" id="btnLikeCurrent" title="В избранное" onclick="toggleCurrentFavorite()">
           <i class="fa-regular fa-heart" id="currentLikeIcon"></i>
         </button>
-        <button class="track-act-btn" title="Скачать MP3" onclick="downloadCurrentTrack()">
+        <button class="track-act-btn" id="btnDownloadCurrent" title="Скачать MP3" onclick="downloadCurrentTrack()">
           <i class="fa-solid fa-download"></i>
         </button>
       </div>
@@ -1289,9 +1289,24 @@
     <button class="update-banner-close" onclick="dismissUpdateBanner()" title="Позже"><i class="fa-solid fa-xmark"></i></button>
   </div>
 
+  <!-- Compact Closable MP3 Download Status Pill -->
+  <div id="downloadStatusPill" class="dl-status-pill" aria-live="polite">
+    <div class="dl-pill-icon" id="dlPillIcon"><i class="fa-solid fa-spinner fa-spin"></i></div>
+    <div class="dl-pill-body">
+      <div class="dl-pill-title" id="dlPillTitle">Скачивание MP3...</div>
+      <div class="dl-pill-sub" id="dlPillSub">Подготовка файла</div>
+    </div>
+    <button class="btn-ghost dl-pill-folder pc-only" id="dlPillOpenDir" style="display:none" onclick="openDownloadsFolder()" title="Открыть папку с MP3">
+      <i class="fa-solid fa-folder-open"></i> Папка
+    </button>
+    <button class="dl-pill-close" onclick="hideDownloadPill()" title="Закрыть">
+      <i class="fa-solid fa-xmark"></i>
+    </button>
+  </div>
+
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=1.6.2"></script>
 </body>
 </html>

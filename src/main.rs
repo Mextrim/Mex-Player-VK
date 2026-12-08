@@ -521,6 +521,9 @@ fn download_mp3_track(url: &str, artist: &str, title: &str, app_dir: &Path) -> s
     if !u.starts_with("https://") && !u.starts_with("http://") {
         return serde_json::json!({ "ok": false, "error": "Нет прямой ссылки для скачивания MP3" });
     }
+    if u.to_lowercase().contains(".m3u8") {
+        return serde_json::json!({ "ok": false, "error": "Этот трек доступен только в HLS-потоке (.m3u8)" });
+    }
     let dir = mp3_downloads_dir(app_dir);
     let filename = sanitize_mp3_filename(artist, title);
     let target = dir.join(&filename);
@@ -544,9 +547,20 @@ fn download_mp3_track(url: &str, artist: &str, title: &str, app_dir: &Path) -> s
     match status {
         Ok(st) if st.success() => {
             let size = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-            if size < 1024 {
+            if size < 4096 {
                 let _ = fs::remove_file(&part);
                 return serde_json::json!({ "ok": false, "error": "Скачанный файл пуст или повреждён" });
+            }
+            if let Ok(mut f) = fs::File::open(&part) {
+                let mut head = [0u8; 64];
+                if let Ok(n) = f.read(&mut head) {
+                    let s = String::from_utf8_lossy(&head[..n]).to_lowercase();
+                    if s.contains("#extm3u") || s.contains("<html") || s.contains("<!doctype") {
+                        drop(f);
+                        let _ = fs::remove_file(&part);
+                        return serde_json::json!({ "ok": false, "error": "Сервер вернул не MP3-файл (обновите аудиозаписи VK)" });
+                    }
+                }
             }
             if target.exists() {
                 let _ = fs::remove_file(&target);
@@ -880,7 +894,11 @@ fn start_obs_server(deps: ObsServerDeps) {
                             send_http_response(&mut stream, "text/html; charset=utf-8", b"");
                         }
                     } else if let Some((mime, bytes)) = get_embedded_asset(clean_path) {
-                        send_http_cached(&mut stream, mime, bytes);
+                        if clean_path.ends_with(".js") || clean_path.ends_with(".css") || clean_path.ends_with(".html") {
+                            send_http_response(&mut stream, mime, bytes);
+                        } else {
+                            send_http_cached(&mut stream, mime, bytes);
+                        }
                     } else if path.starts_with("/api/control") {
                         if let Some(ref p) = proxy_clone {
                             if path.contains("play_radio") {
@@ -1592,6 +1610,7 @@ fn main() {
     let builder = WebViewBuilder::with_web_context(&mut web_context)
         .with_devtools(cfg!(debug_assertions))
         .with_autoplay(true)
+        .with_download_started_handler(|_, _| false)
         .with_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 MexPlayer/1.0")
         .with_ipc_handler(move |req| {
             let body = req.body();
