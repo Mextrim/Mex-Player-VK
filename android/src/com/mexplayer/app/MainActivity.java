@@ -19,6 +19,7 @@ import android.hardware.SensorManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.audiofx.Equalizer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -69,6 +70,7 @@ public class MainActivity extends Activity {
     private AudioFocusRequest focusRequest;
     private SensorManager sensorManager;
     private ShakeListener shakeListener;
+    private Equalizer nativeEqualizer;
     volatile long pendingUpdateDownloadId = -1L;
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
@@ -443,6 +445,10 @@ public class MainActivity extends Activity {
         }
         setShakeEnabledInternal(false);
         abandonAudioFocusInternal();
+        if (nativeEqualizer != null) {
+            try { nativeEqualizer.release(); } catch (Exception ignored) {}
+            nativeEqualizer = null;
+        }
         Intent svc = new Intent(this, AudioService.class);
         stopService(svc);
         if (webView != null) {
@@ -620,6 +626,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setNativeEq(String gainsCsv) {
+            activity.applyNativeEqualizer(gainsCsv);
+        }
+
+        @JavascriptInterface
         public void updatePlayback(String title, String artist, boolean playing, boolean isRadio) {
             updatePlaybackFull(title, artist, playing, isRadio, "", 0L);
         }
@@ -693,6 +704,33 @@ public class MainActivity extends Activity {
                 act.keepWebViewAliveInBackground();
             }
         }
+    }
+
+    void applyNativeEqualizer(String gainsCsv) {
+        if (gainsCsv == null || gainsCsv.trim().isEmpty()) return;
+        try {
+            String[] parts = gainsCsv.split(",");
+            float[] gains = new float[parts.length];
+            boolean anyNonZero = false;
+            for (int i = 0; i < parts.length; i++) {
+                gains[i] = Float.parseFloat(parts[i].trim());
+                if (Math.abs(gains[i]) > 0.1f) anyNonZero = true;
+            }
+            if (!anyNonZero && nativeEqualizer == null) return;
+            if (nativeEqualizer == null) {
+                nativeEqualizer = new Equalizer(0, 0);
+            }
+            nativeEqualizer.setEnabled(anyNonZero);
+            short bands = nativeEqualizer.getNumberOfBands();
+            short[] range = nativeEqualizer.getBandLevelRange();
+            short minMb = range[0];
+            short maxMb = range[1];
+            for (short b = 0; b < bands; b++) {
+                int idx = Math.min(gains.length - 1, (int) Math.round((double) b * (gains.length - 1) / Math.max(1, bands - 1)));
+                short level = (short) Math.max(minMb, Math.min(maxMb, Math.round(gains[idx] * 100.0f)));
+                nativeEqualizer.setBandLevel(b, level);
+            }
+        } catch (Exception ignored) {}
     }
 
     void requestAudioFocusInternal() {

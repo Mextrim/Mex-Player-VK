@@ -1282,11 +1282,14 @@ function playTrack(track, playlist = null) {
   audio.volume = isMuted ? 0 : volume;
   audio.muted = isMuted;
 
+  const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
   const beginAudioPlay = () => {
     if (currentTrack !== track) return;
-    initAudioNodes();
-    if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
+    if (!isAndroid) {
+      initAudioNodes();
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
     }
     const playPromise = audio.play();
     if (playPromise !== undefined) {
@@ -1376,15 +1379,15 @@ function playTrack(track, playlist = null) {
       try { window.currentHls.destroy(); } catch (_) {}
       window.currentHls = null;
     }
-    const proxiedSrc = toEqPlayableSrc(effectiveSrc);
-    if (hadHls || audio.src !== proxiedSrc || isRadio) {
+    const playSrc = isAndroid ? effectiveSrc : toEqPlayableSrc(effectiveSrc);
+    if (hadHls || audio.src !== playSrc || isRadio) {
       audio.pause();
       if (hadHls) {
         audio.removeAttribute('src');
         audio.load();
       }
-      audio.src = proxiedSrc;
-      audio.load();
+      audio.src = playSrc;
+      if (hadHls || isRadio) audio.load();
     }
     beginAudioPlay();
   }
@@ -1418,9 +1421,11 @@ function togglePlay() {
   }
 
   if (audio.paused) {
-    initAudioNodes();
-    if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
+    if (!window.MexAndroid && !document.body.classList.contains('android-app')) {
+      initAudioNodes();
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
     }
     const isRadio = !!(currentTrack.isRadio || !currentTrack.duration);
     if ((!audio.src || isRadio) && currentTrack.src) {
@@ -2162,6 +2167,7 @@ try {
 function toEqPlayableSrc(src) {
   if (!src) return '';
   const s = String(src).trim();
+  if (window.MexAndroid || document.body.classList.contains('android-app')) return s;
   if (!s.startsWith('http://') && !s.startsWith('https://')) return s;
   if (s.startsWith('http://127.0.0.1:') || s.startsWith('http://localhost:')) return s;
   if (s.includes('.m3u8')) return s;
@@ -2169,6 +2175,9 @@ function toEqPlayableSrc(src) {
 }
 
 function initAudioNodes() {
+  if (window.MexAndroid || document.body.classList.contains('android-app')) {
+    return;
+  }
   if (audioSourceNode) {
     if (audioCtx && audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
@@ -2253,15 +2262,27 @@ function setupEqualizerUI() {
   });
 }
 
+function syncAndroidNativeEq() {
+  if (window.MexAndroid && window.MexAndroid.setNativeEq) {
+    try {
+      window.MexAndroid.setNativeEq(eqGains.join(','));
+    } catch (_) {}
+  }
+}
+
 function setEqBand(index, gain, fromPreset = false) {
   const val = Math.max(-12, Math.min(12, parseFloat(gain) || 0));
   eqGains[index] = val;
   const dbEl = document.getElementById(`eqDbVal${index}`);
   if (dbEl) dbEl.textContent = formatDbLabel(val);
 
-  initAudioNodes();
-  if (eqFilters[index] && audioCtx) {
-    eqFilters[index].gain.setTargetAtTime(val, audioCtx.currentTime, 0.015);
+  if (window.MexAndroid || document.body.classList.contains('android-app')) {
+    if (!fromPreset) syncAndroidNativeEq();
+  } else {
+    initAudioNodes();
+    if (eqFilters[index] && audioCtx) {
+      eqFilters[index].gain.setTargetAtTime(val, audioCtx.currentTime, 0.015);
+    }
   }
   if (!fromPreset) {
     safeStorage.set('vkplayer_eq_gains', JSON.stringify(eqGains));
@@ -2290,6 +2311,7 @@ function applyEqPreset(preset, btn) {
     if (sliders[idx]) sliders[idx].value = val;
     setEqBand(idx, val, true);
   });
+  syncAndroidNativeEq();
   safeStorage.set('vkplayer_eq_gains', JSON.stringify(eqGains));
   safeStorage.set('vkplayer_eq_preset', preset);
 }
@@ -4621,6 +4643,7 @@ function updateNowPlayingOverlay() {
 function initApp() {
   if (window.MexAndroid || /MexPlayerAndroid/i.test(navigator.userAgent)) {
     document.body.classList.add('android-app');
+    if (audio) audio.removeAttribute('crossorigin');
     const shortNavLabels = {
       'tab-home': 'Главная',
       'tab-radio': 'Радио',
