@@ -10,8 +10,8 @@ transport, audio cache, track search, charts, playlists, and playlist actions
 are implemented in Rust. The player interface and artwork are bundled in the
 APK. A small Kotlin/Java Android adapter provides the WebView bridge, local
 music access, Downloads-folder export, media notification and lock-screen
-controls, Android Auto browsing/playback, VK sign-in, and device settings
-hooks. VK sessions and offline tracks are stored in the app's private files
+controls, Android Auto browsing/playback, ten-band native equalizer, VK
+sign-in, and device settings hooks. VK sessions and offline tracks are stored in the app's private files
 directory and survive restarts. Unimplemented backend endpoints return an
 explicit `503` response instead of fake success.
 

@@ -11,6 +11,7 @@ import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.AudioManager
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -44,6 +45,7 @@ class MainActivity : WryActivity() {
     private var updateReceiver: BroadcastReceiver? = null
     private var pendingApkDownloadId = -1L
     private var hapticsEnabled = true
+    private var nativeEqualizer: Equalizer? = null
     private var shakeEnabled = false
     private var lastShakeAt = 0L
     private var sensorManager: SensorManager? = null
@@ -162,6 +164,8 @@ class MainActivity : WryActivity() {
         updateReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
         updateReceiver = null
         setShakeToSkip(false)
+        try { nativeEqualizer?.release() } catch (_: Exception) { }
+        nativeEqualizer = null
         activeWebView = null
         super.onDestroy()
     }
@@ -250,6 +254,24 @@ class MainActivity : WryActivity() {
                 startActivity(intent)
             } catch (_: Exception) { Toast.makeText(this, "Открой папку Downloads в файловом менеджере", Toast.LENGTH_LONG).show() }
         }
+    }
+
+    private fun applyNativeEqualizer(gainsCsv: String) {
+        val gains = gainsCsv.split(',').mapNotNull { it.trim().toFloatOrNull() }
+        if (gains.isEmpty()) return
+        val enabled = gains.any { kotlin.math.abs(it) > 0.1f }
+        try {
+            if (!enabled && nativeEqualizer == null) return
+            val eq = nativeEqualizer ?: Equalizer(0, 0).also { nativeEqualizer = it }
+            eq.enabled = enabled
+            val bands = eq.numberOfBands.toInt()
+            val range = eq.bandLevelRange
+            for (band in 0 until bands) {
+                val index = if (bands <= 1) 0 else (band.toFloat() * (gains.size - 1) / (bands - 1)).toInt()
+                val level = (gains[index] * 100f).toInt().coerceIn(range[0].toInt(), range[1].toInt()).toShort()
+                eq.setBandLevel(band.toShort(), level)
+            }
+        } catch (_: Exception) { }
     }
 
     private fun openVkLogin() {
@@ -353,7 +375,7 @@ class MainActivity : WryActivity() {
         }
         @JavascriptInterface fun getDynamicAccentColor(): String = if (Build.VERSION.SDK_INT >= 31) try { String.format("#%06X", 0xFFFFFF and activity.getColor(android.R.color.system_accent1_400)) } catch (_: Exception) { "" } else ""
         @JavascriptInterface fun setShakeToSkip(enabled: Boolean) { activity.runOnUiThread { activity.setShakeToSkip(enabled) } }
-        @JavascriptInterface fun setNativeEq(@Suppress("UNUSED_PARAMETER") gains: String) { }
+        @JavascriptInterface fun setNativeEq(gains: String) { activity.runOnUiThread { activity.applyNativeEqualizer(gains) } }
         @JavascriptInterface fun updatePlayback(title: String, artist: String, playing: Boolean, radio: Boolean) = updatePlaybackFull(title, artist, playing, radio, "", 0)
         @JavascriptInterface fun updatePlaybackFull(title: String, artist: String, playing: Boolean, radio: Boolean, cover: String, duration: Long) {
             audioPlaying = playing

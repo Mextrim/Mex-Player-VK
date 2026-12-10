@@ -13,7 +13,7 @@ test -f "$gradle_file"
 test -f "$manifest_file"
 
 sed -i 's/versionName = "1\.0"/versionName = "0.0.1"/' "$gradle_file"
-sed -i 's/versionCode = 1/versionCode = 2/' "$gradle_file"
+sed -i 's/versionCode = 1/versionCode = 3/' "$gradle_file"
 sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$manifest_file"
 
 # Attach the native Android bridge and media notification service to the Wry
