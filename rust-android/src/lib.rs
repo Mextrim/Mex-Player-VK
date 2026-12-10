@@ -14,6 +14,7 @@ use tao::{
 use wry::{WebView, WebViewBuilder};
 
 include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
+const RADIO_STATIONS_JSON: &str = include_str!("../radio_stations.json");
 
 const API_PORT: u16 = 37456;
 static SESSION: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
@@ -315,6 +316,7 @@ fn api_response(
         "/api/configure_storage" if method == "POST" => (200, json_type, configure_storage(body)),
         "/api/health" => (200, json_type, r#"{"ok":true,"version":"0.0.1","platform":"android-rust"}"#.into()),
         "/api/current" => (200, json_type, current().lock().unwrap().to_string()),
+        "/api/radio_stations" => (200, json_type, RADIO_STATIONS_JSON.to_owned()),
         "/api/set_track" if method == "POST" => {
             if let Ok(value) = serde_json::from_slice(body) { *current().lock().unwrap() = value; }
             (200, json_type, r#"{"status":"ok"}"#.into())

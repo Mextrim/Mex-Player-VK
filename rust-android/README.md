@@ -9,7 +9,9 @@ The Android entry point, embedded asset server, session handling, VK API
 transport, audio cache, track search, charts, playlists, and playlist actions
 are implemented in Rust. The new mobile interface is also written in Rust
 (Dioxus compiled to WebAssembly) and is available as a preview from Settings;
-the existing interface remains available while the remaining screens are
+its home, VK search, favorites, local music, offline cache, and radio catalog
+screens are implemented, including 60 radio stations and genre filters. The
+existing interface remains available while the remaining screens are
 migrated. Artwork and both interfaces are bundled in the APK. A small Kotlin/Java Android adapter provides the WebView bridge, local
 music access, Downloads-folder export, media notification and lock-screen
 controls, Android Auto browsing/playback, ten-band native equalizer, VK

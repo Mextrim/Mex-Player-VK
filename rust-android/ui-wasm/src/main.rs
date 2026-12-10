@@ -27,6 +27,28 @@ struct Track {
     cover: String,
     #[serde(default)]
     is_local: bool,
+    #[serde(default)]
+    is_radio: bool,
+    #[serde(default)]
+    station_id: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+struct RadioStation {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    subtitle: String,
+    #[serde(default)]
+    genre: String,
+    #[serde(default)]
+    badge: String,
+    #[serde(default)]
+    cover: String,
+    #[serde(default)]
+    src: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,6 +115,7 @@ fn App() -> Element {
     let mut page = use_signal(|| Page::Home);
     let mut query = use_signal(String::new);
     let tracks = use_signal(Vec::<Track>::new);
+    let radio_stations = use_signal(Vec::<RadioStation>::new);
     let local_tracks = use_signal(Vec::<Track>::new);
     let cached_tracks = use_signal(Vec::<Track>::new);
     let favorites = use_signal(Vec::<Track>::new);
@@ -101,12 +124,15 @@ fn App() -> Element {
     let mut notice = use_signal(String::new);
     let mut token = use_signal(String::new);
     let mut showing_cache = use_signal(|| false);
+    let mut radio_genre = use_signal(String::new);
 
     use_effect(move || {
         let mut tracks = tracks;
         let mut loading = loading;
         let mut favorites = favorites;
-        if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+        if let Some(storage) =
+            web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+        {
             if let Ok(Some(saved)) = storage.get_item("mexplayer-rust-favorites") {
                 if let Ok(items) = serde_json::from_str::<Vec<Track>>(&saved) {
                     favorites.set(items);
@@ -128,9 +154,26 @@ fn App() -> Element {
 
     let visible_tracks = match page() {
         Page::Favorites => favorites(),
-        Page::Files => if showing_cache() { cached_tracks() } else { local_tracks() },
+        Page::Files => {
+            if showing_cache() {
+                cached_tracks()
+            } else {
+                local_tracks()
+            }
+        }
         _ => tracks(),
     };
+    let search = query().trim().to_lowercase();
+    let visible_stations = radio_stations()
+        .into_iter()
+        .filter(|station| radio_genre().is_empty() || station.genre == radio_genre())
+        .filter(|station| {
+            search.is_empty()
+                || station.title.to_lowercase().contains(&search)
+                || station.subtitle.to_lowercase().contains(&search)
+                || station.genre.to_lowercase().contains(&search)
+        })
+        .collect::<Vec<_>>();
 
     rsx! {
         main { class: "app-shell",
@@ -150,6 +193,10 @@ fn App() -> Element {
                             if event.key() == Key::Enter {
                                 let q = query().trim().to_owned();
                                 if !q.is_empty() {
+                                    if page() == Page::Radio {
+                                        notice.set(format!("Радио: {q}"));
+                                        return;
+                                    }
                                     let mut tracks = tracks;
                                     let mut loading = loading;
                                     let mut notice = notice;
@@ -172,6 +219,10 @@ fn App() -> Element {
                         onclick: move |_| {
                             let q = query().trim().to_owned();
                             if !q.is_empty() {
+                                if page() == Page::Radio {
+                                    notice.set(format!("Радио: {q}"));
+                                    return;
+                                }
                                 let mut tracks = tracks;
                                 let mut loading = loading;
                                 let mut notice = notice;
@@ -275,11 +326,31 @@ fn App() -> Element {
                         a { class: "legacy-link", href: "/", "Вернуться к полной текущей версии" }
                     }
                 } else if page() == Page::Radio {
-                    section { class: "empty-panel",
-                        div { class: "empty-icon", "{page().icon()}" }
-                        h2 { "Экран переносится на Rust" }
-                        p { "Пока здесь доступна предварительная версия интерфейса. Полная версия плеера остаётся на главной странице приложения." }
-                        a { class: "secondary-button", href: "/", "Открыть полную версию" }
+                    section { class: "radio-section",
+                        div { class: "radio-heading",
+                            div { p { class: "eyebrow", "ПРЯМОЙ ЭФИР" } h2 { "Радиостанции" } p { class: "page-subtitle", "Любимые станции и эфиры на каждый момент" } }
+                            span { class: "station-count", "{visible_stations.len()} станций" }
+                        }
+                        div { class: "genre-pills",
+                            for (genre, label) in [("", "Все"), ("top", "Хиты"), ("club", "Клубное"), ("bass", "Бас"), ("rock", "Рок"), ("chill", "Спокойное"), ("retro", "Ретро")] {
+                                button { class: if radio_genre() == genre { "genre-pill selected" } else { "genre-pill" }, onclick: move |_| radio_genre.set(genre.to_owned()), "{label}" }
+                            }
+                        }
+                        if visible_stations.is_empty() {
+                            div { class: "empty-panel compact-empty", h3 { "Станции не найдены" }, p { "Попробуй другой запрос или выбери категорию «Все»." } }
+                        } else {
+                            div { class: "radio-grid",
+                                for station in visible_stations.iter().cloned() {
+                                    RadioCard {
+                                        key: "{station.id}",
+                                        station: station.clone(),
+                                        is_current: current().as_ref().map(|track| track.is_radio && track.station_id == station.id && track.url == station.src).unwrap_or(false),
+                                        on_play: move |selected: RadioStation| toggle_station(selected, current),
+                                        on_favorite: move |selected: RadioStation| toggle_favorite(radio_track(selected), favorites),
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else if page() == Page::Home || page() == Page::Charts || page() == Page::Music || page() == Page::Favorites || page() == Page::Files {
                     section { class: "track-section",
@@ -332,21 +403,7 @@ fn App() -> Element {
                                         position: index + 1,
                                         is_current: current().as_ref() == Some(&track),
                                         on_play: move |selected: Track| play_track(selected, current),
-                                        on_favorite: move |selected: Track| {
-                                            let mut list = favorites;
-                                            let mut values = list();
-                                            if values.iter().any(|entry| entry.id == selected.id && entry.owner_id == selected.owner_id) {
-                                                values.retain(|entry| entry.id != selected.id || entry.owner_id != selected.owner_id);
-                                            } else {
-                                                values.push(selected);
-                                            }
-                                            if let Ok(serialized) = serde_json::to_string(&values) {
-                                                if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
-                                                    let _ = storage.set_item("mexplayer-rust-favorites", &serialized);
-                                                }
-                                            }
-                                            list.set(values);
-                                        },
+                                        on_favorite: move |selected: Track| toggle_favorite(selected, favorites),
                                         on_cache: move |selected: Track| {
                                             let mut notice = notice;
                                             let key = format!("{}_{}", selected.owner_id, selected.id);
@@ -390,7 +447,13 @@ fn App() -> Element {
                             div { class: "player-meta", strong { "Mex Player" } span { "Выбери трек" } }
                         }
                     }
-                    audio { id: "rust-player", controls: true, src: current().map(|track| if track.url.is_empty() { track.src } else { track.url }).unwrap_or_default() }
+                    audio {
+                        id: "rust-player",
+                        controls: true,
+                        src: current().map(|track| if track.url.is_empty() { track.src } else { track.url }).unwrap_or_default(),
+                        onplay: move |_| { if let Some(track) = current() { notify_playback(&track, true); } },
+                        onpause: move |_| { if let Some(track) = current() { notify_playback(&track, false); } },
+                    }
             }
 
             nav { class: "bottom-nav",
@@ -399,7 +462,17 @@ fn App() -> Element {
                         class: if page() == item { "nav-item active" } else { "nav-item" },
                         onclick: move |_| {
                             page.set(item);
-                            if item == Page::Music {
+                            if item == Page::Radio {
+                                let mut radio_stations = radio_stations;
+                                let mut notice = notice;
+                                radio_stations.set(Vec::new());
+                                spawn(async move {
+                                    match fetch_radio_stations().await {
+                                        Ok(stations) => { radio_stations.set(stations); notice.set(String::new()); }
+                                        Err(message) => notice.set(message),
+                                    }
+                                });
+                            } else if item == Page::Music {
                                 let mut tracks = tracks;
                                 let mut notice = notice;
                                 let mut loading = loading;
@@ -434,6 +507,36 @@ fn App() -> Element {
                         span { "{item.title()}" }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn RadioCard(
+    station: RadioStation,
+    is_current: bool,
+    on_play: EventHandler<RadioStation>,
+    on_favorite: EventHandler<RadioStation>,
+) -> Element {
+    let play_station = station.clone();
+    let favorite_station = station.clone();
+    rsx! {
+        article { class: if is_current { "radio-card playing" } else { "radio-card" },
+            button { class: "station-main", onclick: move |_| on_play.call(play_station.clone()),
+                img { class: "station-cover", src: "{station.cover}", alt: "" }
+                div { class: "station-copy",
+                    div { class: "station-tag-row",
+                        span { class: "station-badge", "{station.badge}" }
+                        if is_current { span { class: "live-dot", "● В ЭФИРЕ" } }
+                    }
+                    strong { "{station.title}" }
+                    span { "{station.subtitle}" }
+                }
+            }
+            div { class: "station-actions",
+                button { class: "station-like", title: "Добавить в избранное", onclick: move |_| on_favorite.call(favorite_station.clone()), "♡" }
+                button { class: "station-play", title: "Слушать эфир", onclick: move |_| on_play.call(station.clone()), if is_current { "Ⅱ" } else { "▶" } }
             }
         }
     }
@@ -492,6 +595,17 @@ async fn fetch_tracks(url: String) -> Result<Vec<Track>, String> {
     }
 }
 
+async fn fetch_radio_stations() -> Result<Vec<RadioStation>, String> {
+    let response = Request::get("/api/radio_stations")
+        .send()
+        .await
+        .map_err(|_| "Не удалось загрузить каталог радиостанций".to_owned())?;
+    response
+        .json()
+        .await
+        .map_err(|_| "Сервер вернул некорректный каталог радиостанций".to_owned())
+}
+
 async fn fetch_user_tracks() -> Result<Vec<Track>, String> {
     let response = Request::get("/api/session")
         .send()
@@ -548,7 +662,78 @@ fn native_call(name: &str, args: &[JsValue]) -> Option<JsValue> {
     function.apply(&bridge, &arguments).ok()
 }
 
+fn radio_track(station: RadioStation) -> Track {
+    Track {
+        title: station.title,
+        artist: station.subtitle,
+        url: station.src.clone(),
+        src: station.src,
+        cover: station.cover,
+        is_radio: true,
+        station_id: station.id,
+        ..Track::default()
+    }
+}
+
+fn toggle_station(station: RadioStation, current: Signal<Option<Track>>) {
+    let selected = radio_track(station);
+    if current().as_ref() == Some(&selected) {
+        if let Some(audio) = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id("rust-player"))
+            .and_then(|element| element.dyn_into::<HtmlAudioElement>().ok())
+        {
+            if audio.paused() {
+                let _ = audio.play();
+            } else {
+                let _ = audio.pause();
+            }
+        }
+    } else {
+        play_track(selected, current);
+    }
+}
+
+fn toggle_favorite(track: Track, mut favorites: Signal<Vec<Track>>) {
+    let mut values = favorites();
+    let exists = |entry: &Track| {
+        if track.is_radio || entry.is_radio {
+            track.is_radio && entry.is_radio && track.station_id == entry.station_id
+        } else {
+            track.id == entry.id && track.owner_id == entry.owner_id
+        }
+    };
+    if values.iter().any(exists) {
+        values.retain(|entry| !exists(entry));
+    } else {
+        values.push(track);
+    }
+    if let Ok(serialized) = serde_json::to_string(&values) {
+        if let Some(storage) =
+            web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+        {
+            let _ = storage.set_item("mexplayer-rust-favorites", &serialized);
+        }
+    }
+    favorites.set(values);
+}
+
+fn notify_playback(track: &Track, playing: bool) {
+    let _ = native_call(
+        "updatePlaybackFull",
+        &[
+            JsValue::from_str(&track.title),
+            JsValue::from_str(&track.artist),
+            JsValue::from_bool(playing),
+            JsValue::from_bool(track.is_radio),
+            JsValue::from_str(&track.cover),
+            JsValue::from_f64(track.duration as f64),
+        ],
+    );
+}
+
 fn play_track(track: Track, mut current: Signal<Option<Track>>) {
+    notify_playback(&track, true);
     current.set(Some(track.clone()));
     let Some(audio) = web_sys::window()
         .and_then(|window| window.document())
@@ -557,7 +742,11 @@ fn play_track(track: Track, mut current: Signal<Option<Track>>) {
     else {
         return;
     };
-    audio.set_src(if track.url.is_empty() { &track.src } else { &track.url });
+    audio.set_src(if track.url.is_empty() {
+        &track.src
+    } else {
+        &track.url
+    });
     let _ = audio.play();
 }
 
