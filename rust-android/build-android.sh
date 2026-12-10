@@ -13,7 +13,7 @@ test -f "$gradle_file"
 test -f "$manifest_file"
 
 sed -i 's/versionName = "1\.0"/versionName = "0.0.1"/' "$gradle_file"
-sed -i 's/versionCode = 1/versionCode = 9/' "$gradle_file"
+sed -i 's/versionCode = 1/versionCode = 10/' "$gradle_file"
 sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$manifest_file"
 
 # Lifecycle 2.10 raises its minSdk to 23. Keep all Lifecycle modules on 2.9.4
@@ -41,9 +41,9 @@ if "resolutionStrategy.eachDependency" not in s:
 p.write_text(s, encoding="utf-8")
 PY
 
-# Attach the native Android bridge and media notification service to the Wry
-# activity. Rust owns the player UI/API; this small Kotlin layer provides the
-# Android system capabilities exposed to that UI.
+# Attach the native Android bridge and media notification service to Wry. Rust
+# owns the API and the new Rust/WASM interface; Kotlin provides Android system
+# capabilities until their Rust replacements are available.
 kotlin_dir="${app_dir}/src/main/kotlin/com/mexplayer/android"
 java_dir="${app_dir}/src/main/java/com/mexplayer/android"
 xml_dir="${app_dir}/src/main/res/xml"
@@ -102,5 +102,10 @@ if closing not in s:
 s = s.replace(closing, service + closing, 1)
 p.write_text(s, encoding="utf-8")
 PY
+
+(
+    cd ui-wasm
+    trunk build --release
+)
 
 cargo android apk build --release aarch64 armv7

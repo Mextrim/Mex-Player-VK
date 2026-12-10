@@ -1,0 +1,4 @@
+[build]
+target = "index.html"
+dist = "../assets/www/rust-ui"
+public_url = "/rust-ui/"

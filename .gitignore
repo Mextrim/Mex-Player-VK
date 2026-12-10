@@ -10,3 +10,4 @@ current_track.txt
 *.log
 android-rust/
 android-rewrite/
+rust-android/assets/www/rust-ui/

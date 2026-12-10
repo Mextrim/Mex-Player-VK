@@ -277,8 +277,14 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
         return write_response(&mut stream, status, content_type, response.as_bytes());
     }
 
-    let asset_path = if path == "/" { "/index.html" } else { path };
-    if let Some((mime, bytes)) = get_embedded_asset(asset_path) {
+    let asset_path = if path == "/" {
+        "/index.html".to_owned()
+    } else if path.ends_with('/') {
+        format!("{path}index.html")
+    } else {
+        path.to_owned()
+    };
+    if let Some((mime, bytes)) = get_embedded_asset(&asset_path) {
         write_response(&mut stream, 200, mime, bytes)
     } else {
         write_response(
