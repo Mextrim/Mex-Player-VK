@@ -21,9 +21,13 @@ sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$ma
 # Android system capabilities exposed to that UI.
 kotlin_dir="${app_dir}/src/main/kotlin/com/mexplayer/android"
 java_dir="${app_dir}/src/main/java/com/mexplayer/android"
+xml_dir="${app_dir}/src/main/res/xml"
 mkdir -p "$kotlin_dir" "$java_dir"
+mkdir -p "$xml_dir"
 cp native-android/MainActivity.kt "$kotlin_dir/MainActivity.kt"
 cp native-android/AudioService.java "$java_dir/AudioService.java"
+cp native-android/MexMediaBrowserService.java "$java_dir/MexMediaBrowserService.java"
+cp native-android/automotive_app_desc.xml "$xml_dir/automotive_app_desc.xml"
 
 python3 - "$manifest_file" <<'PY'
 from pathlib import Path
@@ -48,6 +52,20 @@ if marker not in s:
     raise SystemExit("Android manifest application tag not found")
 s = s.replace(marker, "\n".join(permissions) + "\n\n" + marker, 1)
 service = '''
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="com.google.android.gms.car.notification.SmallIcon"
+            android:resource="@mipmap/ic_launcher" />
+        <service
+            android:name=".MexMediaBrowserService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
         <service
             android:name=".AudioService"
             android:exported="false"

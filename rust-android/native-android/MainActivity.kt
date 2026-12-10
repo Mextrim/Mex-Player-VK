@@ -36,6 +36,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URL
+import java.net.HttpURLConnection
 import java.util.concurrent.Executors
 
 class MainActivity : WryActivity() {
@@ -111,6 +112,10 @@ class MainActivity : WryActivity() {
                     activeWebView?.post { activeWebView?.evaluateJavascript("if(typeof audio!=='undefined'&&audio&&!audio.paused){audio.pause();if(typeof isPlaying!=='undefined')isPlaying=false;if(typeof updatePlayerUI==='function')updatePlayerUI();}", null) }
                     return
                 }
+                if (intent?.action == MexMediaBrowserService.ACTION_PAUSE_WEBVIEW) {
+                    activeWebView?.post { activeWebView?.evaluateJavascript("if(typeof audio!=='undefined'&&audio&&!audio.paused){audio.pause();if(typeof isPlaying!=='undefined')isPlaying=false;if(typeof updatePlayerUI==='function')updatePlayerUI();}", null) }
+                    return
+                }
                 val js = when (intent?.getStringExtra("cmd")) {
                     AudioService.ACTION_PREV -> "if(typeof prevTrack==='function')prevTrack();"
                     AudioService.ACTION_NEXT -> "if(typeof nextTrack==='function')nextTrack();"
@@ -123,6 +128,7 @@ class MainActivity : WryActivity() {
         mediaReceiver = receiver
         val filter = IntentFilter(AudioService.ACTION_MEDIA_CMD)
         filter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        filter.addAction(MexMediaBrowserService.ACTION_PAUSE_WEBVIEW)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else {
             @Suppress("DEPRECATION")
@@ -232,6 +238,20 @@ class MainActivity : WryActivity() {
         } catch (_: Exception) { openExternalUrl(url) }
     }
 
+    private fun openDownloadsFolder() {
+        try { startActivity(Intent("android.intent.action.VIEW_DOWNLOADS")) }
+        catch (_: Exception) {
+            try {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                if (Build.VERSION.SDK_INT >= 26) {
+                    intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                        Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"))
+                }
+                startActivity(intent)
+            } catch (_: Exception) { Toast.makeText(this, "Открой папку Downloads в файловом менеджере", Toast.LENGTH_LONG).show() }
+        }
+    }
+
     private fun openVkLogin() {
         val auth = WebView(this)
         auth.settings.javaScriptEnabled = true
@@ -271,6 +291,8 @@ class MainActivity : WryActivity() {
                 val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                 val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 while (cursor.moveToNext()) {
+                    if (result.length() >= 500) break
+                    if (cursor.getLong(durationCol) < 5000L) continue
                     val id = cursor.getLong(idCol)
                     val uri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString()).toString()
                     val albumArt = Uri.withAppendedPath(MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, cursor.getLong(albumIdCol).toString()).toString()
@@ -285,11 +307,27 @@ class MainActivity : WryActivity() {
 
     class AndroidBridge(private val activity: MainActivity, private val webView: WebView) {
         @JavascriptInterface fun getApiBaseUrl() = "http://127.0.0.1:37456"
+        @JavascriptInterface fun configureStorage(): Boolean {
+            var connection: HttpURLConnection? = null
+            return try {
+                connection = URL("http://127.0.0.1:37456/api/configure_storage").openConnection() as HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 1500
+                connection.readTimeout = 1500
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                val data = JSONObject().put("path", activity.filesDir.absolutePath).toString().toByteArray(Charsets.UTF_8)
+                connection.setFixedLengthStreamingMode(data.size)
+                connection.outputStream.use { it.write(data) }
+                connection.responseCode == 200
+            } catch (_: Exception) { false } finally { connection?.disconnect() }
+        }
         @JavascriptInterface fun getAndroidApiLevel() = Build.VERSION.SDK_INT
         @JavascriptInterface fun openExternalUrl(url: String) { activity.runOnUiThread { activity.openExternalUrl(url) } }
         @JavascriptInterface fun openVkLogin() { activity.runOnUiThread { activity.openVkLogin() } }
         @JavascriptInterface fun getLocalMusic() = activity.localMusicJson()
         @JavascriptInterface fun downloadTrack(url: String, filename: String) { activity.runOnUiThread { activity.download(url, filename) } }
+        @JavascriptInterface fun openDownloadsFolder() { activity.runOnUiThread { activity.openDownloadsFolder() } }
         @JavascriptInterface fun installApkUpdate(url: String) { activity.runOnUiThread { activity.installUpdate(url) } }
         @JavascriptInterface fun setKeepScreenOn(enabled: Boolean) { activity.runOnUiThread { if (enabled) activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } }
         @JavascriptInterface fun setSystemBarColor(color: String, light: Boolean) {
@@ -325,6 +363,14 @@ class MainActivity : WryActivity() {
                 putExtra(AudioService.EXTRA_COVER, cover); putExtra(AudioService.EXTRA_DURATION, duration * 1000)
             }
             try { if (playing && Build.VERSION.SDK_INT >= 26) activity.startForegroundService(intent) else activity.startService(intent) } catch (_: Exception) { }
+            try {
+                val autoSync = Intent(activity, MexMediaBrowserService::class.java).apply {
+                    action = MexMediaBrowserService.ACTION_SYNC_WEBVIEW
+                    putExtra(AudioService.EXTRA_TITLE, title); putExtra(AudioService.EXTRA_ARTIST, artist)
+                    putExtra(AudioService.EXTRA_PLAYING, playing); putExtra(AudioService.EXTRA_RADIO, radio)
+                }
+                activity.startService(autoSync)
+            } catch (_: Exception) { }
         }
     }
 

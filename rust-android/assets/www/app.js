@@ -3722,6 +3722,10 @@ async function clearAudioCache() {
 }
 
 function openDownloadsFolder() {
+  if (window.MexAndroid && window.MexAndroid.openDownloadsFolder) {
+    window.MexAndroid.openDownloadsFolder();
+    return;
+  }
   fetch(`${LOCAL_API_BASE}/api/open_downloads_dir`, { method: 'POST' }).catch(() => {});
 }
 

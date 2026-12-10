@@ -19,10 +19,166 @@ const API_PORT: u16 = 37456;
 static SESSION: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
 static CURRENT: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
 static CACHE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static DATA_DIRECTORY: OnceLock<Mutex<PathBuf>> = OnceLock::new();
+
+fn data_directory() -> PathBuf {
+    DATA_DIRECTORY
+        .get_or_init(|| Mutex::new(std::env::temp_dir().join("mexplayer-android")))
+        .lock()
+        .unwrap()
+        .clone()
+}
+
+fn session_path() -> PathBuf {
+    data_directory().join("vk_session.json")
+}
+
+fn copy_tree(source: &std::path::Path, target: &std::path::Path) {
+    let Ok(entries) = fs::read_dir(source) else {
+        return;
+    };
+    if fs::create_dir_all(target).is_err() {
+        return;
+    }
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if from.is_dir() {
+            copy_tree(&from, &to);
+        } else {
+            let _ = fs::copy(from, to);
+        }
+    }
+}
+
+fn configure_storage(body: &[u8]) -> String {
+    let path = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["path"].as_str().map(PathBuf::from));
+    let Some(path) = path else {
+        return r#"{"ok":false,"error":"bad_path"}"#.into();
+    };
+    if !path.is_absolute()
+        || path.file_name().and_then(|v| v.to_str()) != Some("files")
+        || !path
+            .components()
+            .any(|c| c.as_os_str() == "com.mexplayer.android")
+    {
+        return r#"{"ok":false,"error":"invalid_app_data_path"}"#.into();
+    }
+    if fs::create_dir_all(&path).is_err() {
+        return r#"{"ok":false,"error":"storage_unavailable"}"#.into();
+    }
+
+    // Preserve data created by the initial preview, where temp_dir was used.
+    let old_session = std::env::temp_dir().join("mexplayer-session.json");
+    let new_session = path.join("vk_session.json");
+    if old_session.exists() && !new_session.exists() {
+        let _ = fs::copy(old_session, new_session);
+    }
+    let old_cache = std::env::temp_dir().join("mexplayer-audio-cache");
+    let new_cache = path.join("audio_cache");
+    if old_cache.exists() && !new_cache.exists() {
+        copy_tree(&old_cache, &new_cache);
+    }
+
+    *DATA_DIRECTORY
+        .get_or_init(|| Mutex::new(std::env::temp_dir().join("mexplayer-android")))
+        .lock()
+        .unwrap() = path;
+    r#"{"ok":true}"#.into()
+}
+
+fn is_newer_version(current: &str, candidate: &str) -> bool {
+    let parse = |value: &str| -> Vec<u64> {
+        value
+            .trim_start_matches(['v', 'V'])
+            .split('.')
+            .map(|part| {
+                part.chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse()
+                    .unwrap_or(0)
+            })
+            .collect()
+    };
+    let mut a = parse(current);
+    let mut b = parse(candidate);
+    a.resize(a.len().max(b.len()), 0);
+    b.resize(b.len().max(a.len()), 0);
+    b > a
+}
+
+fn check_update() -> String {
+    let response =
+        ureq::get("https://api.github.com/repos/Mextrim/Mex-Player-VK/releases?per_page=100")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "MexPlayer-Android/0.0.1")
+            .call();
+    let Ok(response) = response else {
+        return r#"{"ok":false,"current_version":"0.0.1","error":"network"}"#.into();
+    };
+    let Ok(text) = response.into_body().read_to_string() else {
+        return r#"{"ok":false,"current_version":"0.0.1","error":"network"}"#.into();
+    };
+    let Ok(releases) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return r#"{"ok":false,"current_version":"0.0.1","error":"bad_response"}"#.into();
+    };
+    let mut selected: Option<(String, String, String, String)> = None;
+    for release in releases.as_array().into_iter().flatten() {
+        if release["draft"].as_bool().unwrap_or(true) {
+            continue;
+        }
+        let notes = release["body"].as_str().unwrap_or("");
+        if !notes.contains("com.mexplayer.android") {
+            continue;
+        }
+        let tag = release["tag_name"].as_str().unwrap_or("");
+        let version = tag.trim_start_matches(['v', 'V']).to_owned();
+        if version.is_empty() || !is_newer_version("0.0.0", &version) {
+            continue;
+        }
+        let asset = release["assets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|asset| {
+                asset["name"].as_str().unwrap_or("").ends_with(".apk")
+                    && asset["browser_download_url"]
+                        .as_str()
+                        .unwrap_or("")
+                        .starts_with("https://github.com/Mextrim/Mex-Player-VK/releases/download/")
+            });
+        let Some(asset) = asset else { continue };
+        let url = asset["browser_download_url"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let html = release["html_url"].as_str().unwrap_or("").to_owned();
+        let candidate = (version, url, html, notes.to_owned());
+        if selected
+            .as_ref()
+            .map(|old| is_newer_version(&old.0, &candidate.0))
+            .unwrap_or(true)
+        {
+            selected = Some(candidate);
+        }
+    }
+    match selected {
+        Some((version, url, release_url, notes)) => serde_json::json!({
+            "ok":true,"platform":"android","current_version":"0.0.1","latest_version":version,
+            "has_update":is_newer_version("0.0.1", &version),"download_url":url,"release_url":release_url,"notes":notes
+        }).to_string(),
+        None => serde_json::json!({
+            "ok":true,"platform":"android","current_version":"0.0.1","latest_version":"0.0.1","has_update":false
+        }).to_string(),
+    }
+}
 
 fn session() -> &'static Mutex<serde_json::Value> {
     SESSION.get_or_init(|| {
-        let path = std::env::temp_dir().join("mexplayer-session.json");
+        let path = session_path();
         let value = fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -95,10 +251,7 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
             if let Some(token) = params.get("vk_token") {
                 let value = serde_json::json!({"connected":true,"token":token,"user_id":params.get("vk_user_id").cloned().unwrap_or_default(),"tracks":[]});
                 *session().lock().unwrap() = value.clone();
-                let _ = fs::write(
-                    std::env::temp_dir().join("mexplayer-session.json"),
-                    value.to_string(),
-                );
+                let _ = fs::write(session_path(), value.to_string());
             }
         }
     }
@@ -153,6 +306,7 @@ fn api_response(
         })
         .unwrap_or_default();
     match path {
+        "/api/configure_storage" if method == "POST" => (200, json_type, configure_storage(body)),
         "/api/health" => (200, json_type, r#"{"ok":true,"version":"0.0.1","platform":"android-rust"}"#.into()),
         "/api/current" => (200, json_type, current().lock().unwrap().to_string()),
         "/api/set_track" if method == "POST" => {
@@ -164,7 +318,7 @@ fn api_response(
             if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(body) {
                 if let Some(obj) = value.as_object_mut() { obj.insert("connected".into(), true.into()); }
                 *session().lock().unwrap() = value.clone();
-                let path = std::env::temp_dir().join("mexplayer-session.json");
+                let path = session_path();
                 let _ = fs::write(path, value.to_string());
                 thread::spawn(refresh_vk_data);
             }
@@ -173,7 +327,7 @@ fn api_response(
         "/api/disconnect_vk" => {
             let value = serde_json::json!({"connected":false,"token":"","tracks":[]});
             *session().lock().unwrap() = value.clone();
-            let _ = fs::remove_file(std::env::temp_dir().join("mexplayer-session.json"));
+            let _ = fs::remove_file(session_path());
             (200, json_type, r#"{"status":"ok"}"#.into())
         }
         "/api/local_music" => (200, json_type, "[]".into()),
@@ -182,7 +336,7 @@ fn api_response(
         "/api/cache/delete" if method == "POST" => (200, json_type, cache_delete(body)),
         "/api/cache/clear" if method == "POST" => (200, json_type, cache_clear()),
         "/api/open_downloads_dir" => (200, json_type, r#"{"ok":true}"#.into()),
-        "/api/check_update" => (200, json_type, r#"{"ok":true,"platform":"android","current_version":"0.0.1","latest_version":"0.0.1","has_update":false}"#.into()),
+        "/api/check_update" => (200, json_type, check_update()),
         "/api/fetch_vk_tracks" => { thread::spawn(refresh_vk_data); (200, json_type, r#"{"status":"ok"}"#.into()) },
         "/api/vk_search" => (200, json_type, vk_search(query.get("q").map(String::as_str).unwrap_or(""))),
         "/api/vk_charts" => (200, json_type, vk_charts(query.get("kind").map(String::as_str).unwrap_or("top100"))),
@@ -381,10 +535,7 @@ fn refresh_vk_data() {
                 obj.insert("last_name".into(), last.into());
                 obj.insert("full_name".into(), format!("{first} {last}").trim().into());
                 obj.insert("photo_100".into(), user["photo_100"].clone());
-                let _ = fs::write(
-                    std::env::temp_dir().join("mexplayer-session.json"),
-                    state.to_string(),
-                );
+                let _ = fs::write(session_path(), state.to_string());
             }
         }
     }
@@ -395,16 +546,13 @@ fn refresh_vk_data() {
             if let Some(obj) = state.as_object_mut() {
                 obj.insert("tracks".into(), tracks.into());
             }
-            let _ = fs::write(
-                std::env::temp_dir().join("mexplayer-session.json"),
-                state.to_string(),
-            );
+            let _ = fs::write(session_path(), state.to_string());
         }
     }
 }
 
 fn cache_dir() -> PathBuf {
-    std::env::temp_dir().join("mexplayer-audio-cache")
+    data_directory().join("audio_cache")
 }
 
 fn cache_index_path() -> PathBuf {
@@ -716,6 +864,7 @@ fn build_webview(window: &Window) -> anyhow::Result<WebView> {
     let builder = WebViewBuilder::new()
         .with_url(&format!("http://127.0.0.1:{API_PORT}/"))
         .with_initialization_script(r#"
+          if (window.MexAndroid && window.MexAndroid.configureStorage) window.MexAndroid.configureStorage();
           window.MexAndroid = window.MexAndroid || {
             getApiBaseUrl: () => 'http://127.0.0.1:37456',
             openVkLogin: () => { location.href = 'https://oauth.vk.com/authorize?client_id=6463690&scope=1073737727&redirect_uri=https://oauth.vk.com/blank.html&display=mobile&response_type=token&revoke=1'; },
