@@ -43,6 +43,7 @@ import java.net.HttpURLConnection
 import java.util.concurrent.Executors
 
 class MainActivity : WryActivity() {
+    override val handleBackNavigation = false
     private var mediaReceiver: BroadcastReceiver? = null
     private var updateReceiver: BroadcastReceiver? = null
     private var pendingApkDownloadId = -1L
@@ -52,16 +53,18 @@ class MainActivity : WryActivity() {
     private var lastShakeAt = 0L
     private var sensorManager: SensorManager? = null
     private val shakeListener = object : SensorEventListener {
-        private var lastMagnitude = SensorManager.GRAVITY_EARTH
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         override fun onSensorChanged(event: SensorEvent) {
-            val magnitude = kotlin.math.sqrt(event.values[0] * event.values[0] + event.values[1] * event.values[1] + event.values[2] * event.values[2])
-            val delta = kotlin.math.abs(magnitude - lastMagnitude)
-            lastMagnitude = magnitude
+            if (!shakeEnabled || !audioPlaying || event.values.size < 3) return
+            val gx = event.values[0] / SensorManager.GRAVITY_EARTH
+            val gy = event.values[1] / SensorManager.GRAVITY_EARTH
+            val gz = event.values[2] / SensorManager.GRAVITY_EARTH
+            val gForce = kotlin.math.sqrt(gx * gx + gy * gy + gz * gz)
             val now = SystemClock.elapsedRealtime()
-            if (shakeEnabled && delta > 7.0f && now - lastShakeAt > 900L) {
+            if (gForce > 2.45 && now - lastShakeAt > 1400L) {
                 lastShakeAt = now
-                activeWebView?.post { activeWebView?.evaluateJavascript("if(typeof nextTrack==='function')nextTrack();", null) }
+                if (hapticsEnabled) vibrateTickOnUi()
+                activeWebView?.post { activeWebView?.evaluateJavascript("if(typeof nextTrack==='function'){nextTrack();if(typeof showToast==='function')showToast('Встряхивание: следующий трек','fa-solid fa-forward-step');}", null) }
             }
         }
     }
@@ -177,6 +180,27 @@ class MainActivity : WryActivity() {
         if (audioPlaying) {
             activeWebView?.onResume()
             activeWebView?.resumeTimers()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        val webView = activeWebView
+        if (webView == null) {
+            moveTaskToBack(true)
+            return
+        }
+        val script = "(function(){var dl=document.getElementById('downloadStatusPill');if(dl&&dl.classList.contains('visible')){if(typeof hideDownloadPill==='function')hideDownloadPill();return 'handled';}var np=document.getElementById('nowPlayingOverlay');if(np&&np.classList.contains('open')){toggleNowPlayingView(false);return 'handled';}var q=document.getElementById('queueDrawer');if(q&&q.classList.contains('open')){toggleQueueDrawer(false);return 'handled';}var m=document.querySelector('.modal-overlay.active,.modal-overlay.open');if(m){m.classList.remove('active');m.classList.remove('open');return 'handled';}if(typeof lastActiveTab!=='undefined'&&lastActiveTab!=='home'){switchTab('home');return 'handled';}return 'exit';})()"
+        webView.evaluateJavascript(script) { result ->
+            if (result == null || !result.contains("handled")) moveTaskToBack(true)
+        }
+    }
+
+    private fun vibrateTickOnUi() {
+        runOnUiThread {
+            val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return@runOnUiThread
+            if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createOneShot(12, VibrationEffect.DEFAULT_AMPLITUDE))
+            else @Suppress("DEPRECATION") vibrator.vibrate(12)
         }
     }
 
@@ -378,7 +402,10 @@ class MainActivity : WryActivity() {
             activity.runOnUiThread { activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Поделиться")) }
         }
         @JavascriptInterface fun openBatterySettings() {
-            if (Build.VERSION.SDK_INT >= 23) activity.runOnUiThread { try { activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) { } }
+            if (Build.VERSION.SDK_INT >= 23) activity.runOnUiThread {
+                try { activity.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${activity.packageName}"))) }
+                catch (_: Exception) { try { activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) { } }
+            }
         }
         @JavascriptInterface fun getDynamicAccentColor(): String = if (Build.VERSION.SDK_INT >= 31) try { String.format("#%06X", 0xFFFFFF and activity.getColor(android.R.color.system_accent1_400)) } catch (_: Exception) { "" } else ""
         @JavascriptInterface fun setShakeToSkip(enabled: Boolean) { activity.runOnUiThread { activity.setShakeToSkip(enabled) } }
