@@ -1,0 +1,1507 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mex Player</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
+  <link rel="stylesheet" href="fontawesome.min.css">
+  <link rel="stylesheet" href="style.css?v=0.0.1">
+</head>
+<body>
+
+  <!-- Custom Frameless Titlebar -->
+  <header class="titlebar" id="titlebar">
+    <div class="titlebar-left">
+      <div class="brand">
+        <div class="brand-icon" title="Mex Player">
+          <svg viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="tbMexBg" x1="20" y1="16" x2="236" y2="240" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#00D4FF"/>
+                <stop offset="48%" stop-color="#2787F5"/>
+                <stop offset="100%" stop-color="#7C3AED"/>
+              </linearGradient>
+            </defs>
+            <rect x="8" y="8" width="240" height="240" rx="60" fill="url(#tbMexBg)"/>
+            <rect x="52" y="84" width="26" height="92" rx="13" fill="#FFFFFF"/>
+            <rect x="178" y="84" width="26" height="92" rx="13" fill="#FFFFFF"/>
+            <path d="M65 97L128 156L191 97" stroke="#FFFFFF" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="115" y="62" width="26" height="54" rx="13" fill="#FFFFFF"/>
+            <circle cx="128" cy="186" r="11" fill="#7DE8FF"/>
+          </svg>
+        </div>
+        <span class="brand-name">Mex Player</span>
+        <span class="badge-brand" id="titlebarVersionBadge">v0.0.1</span>
+      </div>
+    </div>
+
+    <div class="titlebar-center">
+      <div class="search-box">
+        <i class="fa-solid fa-magnifying-glass search-icon"></i>
+        <input type="text" id="searchInput" placeholder="Поиск треков, артистов, альбомов..." oninput="handleSearch(this.value)">
+        <button class="search-clear" id="searchClear" onclick="clearSearch()"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+    </div>
+
+    <div class="titlebar-right">
+      <button class="tb-btn" title="Виджет для OBS" onclick="switchTab('obs')">
+        <i class="fa-solid fa-tower-broadcast"></i>
+      </button>
+
+      <button class="tb-btn" title="Таймер сна" id="btnSleepTimer" onclick="openModal('sleepModal')">
+        <i class="fa-solid fa-moon"></i>
+        <span class="tb-badge" id="sleepBadge" style="display:none">0m</span>
+      </button>
+
+      <button class="tb-btn" title="Эквалайзер" onclick="openModal('eqModal')">
+        <i class="fa-solid fa-sliders"></i>
+      </button>
+
+      <button class="tb-btn" title="Мини-плеер" onclick="toggleMiniPlayer()">
+        <i class="fa-solid fa-clone"></i>
+      </button>
+
+      <div class="window-controls">
+        <button class="win-btn" title="Свернуть" onclick="ipcSend('minimize')">
+          <i class="fa-solid fa-minus"></i>
+        </button>
+        <button class="win-btn" title="Развернуть" onclick="ipcSend('maximize')">
+          <i class="fa-regular fa-square"></i>
+        </button>
+        <button class="win-btn close" title="Закрыть" onclick="ipcSend('close')">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- App Body -->
+  <div class="app-body">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="nav-section-title">В медиатеке</div>
+      <div class="nav-item active" onclick="switchTab('home')" id="tab-home">
+        <i class="fa-solid fa-house"></i>
+        <span>Главная</span>
+      </div>
+      <div class="nav-item" onclick="switchTab('radio')" id="tab-radio">
+        <i class="fa-solid fa-radio"></i>
+        <span>Радио</span>
+      </div>
+      <div class="nav-item" onclick="switchTab('favradio')" id="tab-favradio">
+        <i class="fa-solid fa-heart"></i>
+        <span>Любимое радио</span>
+        <span class="badge" id="favRadioCount">0</span>
+      </div>
+      <div class="nav-item" onclick="switchTab('charts')" id="tab-charts">
+        <i class="fa-solid fa-fire-flame-curved"></i>
+        <span>Чарты VK</span>
+        <span class="badge" id="chartsCount">100</span>
+      </div>
+
+      <div class="nav-section-title">Моя коллекция</div>
+      <div class="nav-item" onclick="switchTab('mymusic')" id="tab-mymusic">
+        <i class="fa-solid fa-headphones"></i>
+        <span>Моя музыка</span>
+        <span class="badge" id="myMusicCount">0</span>
+      </div>
+      <div class="nav-item" onclick="switchTab('local')" id="tab-local">
+        <i class="fa-solid fa-folder-open"></i>
+        <span>Локальные треки</span>
+      </div>
+
+      <div class="nav-section-title">Стрим & Инструменты</div>
+      <div class="nav-item" onclick="switchTab('obs')" id="tab-obs">
+        <i class="fa-solid fa-tower-broadcast"></i>
+        <span>Виджет для OBS</span>
+        <span class="badge" style="background:rgba(39,135,245,0.25);color:var(--accent);font-weight:700">OBS</span>
+      </div>
+      <div class="nav-item" onclick="switchTab('settings')" id="tab-settings">
+        <i class="fa-solid fa-gear"></i>
+        <span>Параметры & VK</span>
+      </div>
+
+      <div class="sidebar-spacer"></div>
+
+      <!-- User Profile Widget -->
+      <div class="user-profile" onclick="openModal('authModal')">
+        <div class="user-avatar" id="userAvatar"><i class="fa-brands fa-vk"></i></div>
+        <div class="user-info">
+          <div class="user-name" id="userName">Вход через VK ID</div>
+          <div class="user-status">
+            <span class="status-dot"></span>
+            <span id="userStatusText">Подключить</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main-content" id="mainContent">
+
+      <!-- View: Home -->
+      <section class="view-section active" id="view-home">
+        <div class="hero-banner">
+          <div class="hero-content">
+            <span class="hero-tag"><i class="fa-solid fa-wave-square"></i> MEX PLAYER STUDIO</span>
+            <h1 class="hero-title">Музыка под твоё настроение</h1>
+            <p class="hero-desc">Мощный музыкальный плеер с Hi-Fi звучанием, живыми чартами VK, 60+ радиостанциями и 10-полосным эквалайзером.</p>
+            <div class="hero-actions">
+              <button class="btn-primary" onclick="switchTab('charts')">
+                <i class="fa-solid fa-fire-flame-curved"></i>
+                Топ чарты VK
+              </button>
+              <button class="btn-ghost" onclick="switchTab('radio')">
+                <i class="fa-solid fa-radio"></i>
+                Радиостанции (60)
+              </button>
+              <button class="btn-ghost" onclick="switchTab('mymusic')">
+                <i class="fa-solid fa-headphones"></i>
+                Моя музыка
+              </button>
+            </div>
+            <div class="hero-chips">
+              <span class="hero-chip"><i class="fa-solid fa-bolt" style="color:#00d4ff"></i> Hi-Fi Движок</span>
+              <span class="hero-chip"><i class="fa-solid fa-sliders" style="color:#38bdf8"></i> 10-Band EQ</span>
+              <span class="hero-chip"><i class="fa-solid fa-tower-broadcast" style="color:#ef4444"></i> 24/7 Live FM</span>
+              <span class="hero-chip"><i class="fa-solid fa-video" style="color:#a78bfa"></i> OBS Виджет</span>
+            </div>
+          </div>
+          <div class="hero-emblem" aria-hidden="true">
+            <div class="hero-emblem-glow"></div>
+            <svg class="hero-emblem-ring" viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="110" cy="110" r="102" stroke="url(#heroRingGrad)" stroke-width="1.5" stroke-dasharray="10 8"/>
+              <circle cx="110" cy="110" r="84" stroke="rgba(255, 255, 255, 0.14)" stroke-width="1.5"/>
+              <circle cx="110" cy="110" r="68" stroke="rgba(0, 212, 255, 0.25)" stroke-width="1.5"/>
+              <defs>
+                <linearGradient id="heroRingGrad" x1="8" y1="8" x2="212" y2="212" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#00D4FF" stop-opacity="0.7"/>
+                  <stop offset="50%" stop-color="#2787F5" stop-opacity="0.25"/>
+                  <stop offset="100%" stop-color="#7C3AED" stop-opacity="0.7"/>
+                </linearGradient>
+              </defs>
+            </svg>
+            <img class="hero-emblem-logo" src="logo.svg" alt="Mex Player">
+          </div>
+        </div>
+
+        <div class="section-header">
+          <h2 class="section-title"><span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-solid fa-radio"></i></span> Популярные жанры и радио</h2>
+          <div class="section-actions">
+            <button class="btn-ghost" onclick="switchTab('radio')">
+              <i class="fa-solid fa-tower-broadcast"></i>
+              Все станции (60)
+            </button>
+          </div>
+        </div>
+        <div class="cards-grid" id="genreGrid"></div>
+
+        <div class="section-header" style="margin-top:28px">
+          <h2 class="section-title"><span class="section-icon-badge" style="color:#f59e0b;background:rgba(245,158,11,0.14)"><i class="fa-solid fa-trophy"></i></span> Топ чарт VK Музыки</h2>
+          <div class="section-actions">
+            <button class="btn-ghost" onclick="playVkChart()" title="Слушать весь чарт">
+              <i class="fa-solid fa-play"></i>
+              Слушать чарт
+            </button>
+            <button class="btn-ghost" onclick="switchTab('charts')">
+              <i class="fa-solid fa-list-ol"></i>
+              Все 100 треков
+            </button>
+          </div>
+        </div>
+        <div class="radio-filter-bar chart-filter-bar" style="margin-bottom:14px">
+          <button class="radio-filter-btn chart-filter-btn active" data-chart="top100" onclick="switchChartKind('top100', this)">
+            <i class="fa-solid fa-fire"></i> Россия Топ-100
+          </button>
+          <button class="radio-filter-btn chart-filter-btn" data-chart="sng" onclick="switchChartKind('sng', this)">
+            <i class="fa-solid fa-earth-europe"></i> СНГ Топ-100
+          </button>
+          <button class="radio-filter-btn chart-filter-btn" data-chart="new" onclick="switchChartKind('new', this)">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> Новинки VK
+          </button>
+          <button class="radio-filter-btn chart-filter-btn" data-chart="popular" onclick="switchChartKind('popular', this)">
+            <i class="fa-solid fa-star"></i> Популярное
+          </button>
+        </div>
+        <div class="track-table" id="homeChartTrackList"></div>
+      </section>
+
+      <!-- View: VK Charts -->
+      <section class="view-section" id="view-charts">
+        <div class="section-header">
+          <h2 class="section-title" id="vkChartSectionTitle"><span class="section-icon-badge" style="color:#f59e0b;background:rgba(245,158,11,0.14)"><i class="fa-solid fa-trophy"></i></span> Чарт VK Музыки • Россия Топ-100</h2>
+          <div class="section-actions">
+            <button class="btn-ghost" onclick="loadVkCharts(currentChartKind, true)">
+              <i class="fa-solid fa-arrows-rotate"></i>
+              Обновить чарт
+            </button>
+            <button class="btn-primary" onclick="playVkChart()">
+              <i class="fa-solid fa-play"></i>
+              Включить чарт
+            </button>
+          </div>
+        </div>
+
+        <div class="radio-filter-bar chart-filter-bar" style="margin-bottom:16px">
+          <button class="radio-filter-btn chart-filter-btn active" data-chart="top100" onclick="switchChartKind('top100', this)">
+            <i class="fa-solid fa-fire"></i> Россия Топ-100
+          </button>
+          <button class="radio-filter-btn chart-filter-btn" data-chart="sng" onclick="switchChartKind('sng', this)">
+            <i class="fa-solid fa-earth-europe"></i> СНГ Топ-100
+          </button>
+          <button class="radio-filter-btn chart-filter-btn" data-chart="new" onclick="switchChartKind('new', this)">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> Новинки VK
+          </button>
+          <button class="radio-filter-btn chart-filter-btn" data-chart="popular" onclick="switchChartKind('popular', this)">
+            <i class="fa-solid fa-star"></i> Популярное
+          </button>
+        </div>
+
+        <div class="track-table" id="vkChartsTrackList"></div>
+      </section>
+
+      <!-- View: Radio & Mixes -->
+      <section class="view-section" id="view-radio">
+        <div class="radio-hero">
+          <div class="radio-hero-content">
+            <div class="radio-live-pill">
+              <span class="live-blink-dot"></span>
+              <span>ПРЯМОЙ ЭФИР • 24/7 ONLINE</span>
+            </div>
+            <h1 class="radio-hero-title">Радиостанции & Live-потоки</h1>
+            <p class="radio-hero-desc">60 популярных российских и мировых станций в прямом эфире без перерывов и пауз. Европа Плюс, Радио Рекорд, DFM, Новое Радио, Наше Радио, Phonk, Chillout и Lo-Fi.</p>
+          </div>
+        </div>
+
+        <div class="radio-filter-bar">
+          <button class="radio-filter-btn active" data-genre="all" onclick="filterRadio('all', this)">
+            <i class="fa-solid fa-tower-broadcast"></i> Все (60)
+          </button>
+          <button class="radio-filter-btn" data-genre="fav" onclick="filterRadio('fav', this)">
+            <i class="fa-solid fa-heart"></i> Любимое (<span id="radioFavFilterCount">0</span>)
+          </button>
+          <button class="radio-filter-btn" data-genre="top" onclick="filterRadio('top', this)">
+            <i class="fa-solid fa-fire"></i> Топ FM (10)
+          </button>
+          <button class="radio-filter-btn" data-genre="club" onclick="filterRadio('club', this)">
+            <i class="fa-solid fa-bolt"></i> Клуб & EDM (16)
+          </button>
+          <button class="radio-filter-btn" data-genre="bass" onclick="filterRadio('bass', this)">
+            <i class="fa-solid fa-car"></i> Phonk & Bass (12)
+          </button>
+          <button class="radio-filter-btn" data-genre="rock" onclick="filterRadio('rock', this)">
+            <i class="fa-solid fa-guitar"></i> Рок (6)
+          </button>
+          <button class="radio-filter-btn" data-genre="chill" onclick="filterRadio('chill', this)">
+            <i class="fa-solid fa-couch"></i> Chill & Lo-Fi (8)
+          </button>
+          <button class="radio-filter-btn" data-genre="retro" onclick="filterRadio('retro', this)">
+            <i class="fa-solid fa-compact-disc"></i> Ретро & Диско (8)
+          </button>
+        </div>
+
+        <div class="section-header" style="margin-top:16px">
+          <h2 class="section-title" id="radioSectionTitle"><span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-solid fa-radio"></i></span> Все радиостанции (60)</h2>
+          <span class="badge" style="background:rgba(235,59,90,0.18);color:#eb3b5a;font-weight:700"><i class="fa-solid fa-circle-dot"></i> ПРЯМОЙ ЭФИР</span>
+        </div>
+
+        <div class="cards-grid" id="radioGrid"></div>
+      </section>
+
+      <!-- View: Favorite Radio -->
+      <section class="view-section" id="view-favradio">
+        <div class="section-header">
+          <h2 class="section-title"><span class="section-icon-badge" style="color:#ff4d6d;background:rgba(255,77,109,0.16)"><i class="fa-solid fa-heart"></i></span> Любимое радио</h2>
+          <div class="section-actions">
+            <button class="btn-ghost" onclick="switchTab('radio')">
+              <i class="fa-solid fa-radio"></i>
+              Все радиостанции
+            </button>
+          </div>
+        </div>
+        <div class="cards-grid" id="favRadioGrid"></div>
+      </section>
+
+      <!-- View: My Music -->
+      <section class="view-section" id="view-mymusic">
+        <div class="section-header">
+          <h2 class="section-title"><span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-solid fa-music"></i></span> Моя медиатека</h2>
+          <div class="section-actions">
+            <button class="btn-primary" id="btnMyShuffle" onclick="playMyMusicShuffled()" title="Слушать Мою музыку VK в случайном порядке">
+              <i class="fa-solid fa-shuffle"></i>
+              Перемешать
+            </button>
+            <button class="btn-ghost" id="btnMyRepeatOne" onclick="toggleRepeatOneQuick()" title="Повторять текущий трек по кругу">
+              <i class="fa-solid fa-repeat"></i>
+              Повтор 1 трека
+            </button>
+            <button class="btn-ghost" onclick="syncVkMusic()" title="Запросить аудиозаписи и альбомы из VK заново">
+              <i class="fa-solid fa-arrows-rotate"></i>
+              Обновить
+            </button>
+            <button class="btn-ghost android-only" id="btnCacheAllVk" onclick="toggleCacheAllVk()" title="Сохранить треки VK в кэш для прослушивания без интернета">
+              <i class="fa-solid fa-cloud-arrow-down"></i>
+              В кэш (офлайн)
+            </button>
+            <button class="btn-ghost" onclick="openModal('authModal')" title="Подключить или сменить аккаунт VK">
+              <i class="fa-brands fa-vk"></i>
+              VK ID
+            </button>
+            <button class="btn-ghost" onclick="openModal('addTrackModal')" title="Добавить файл вручную">
+              <i class="fa-solid fa-plus"></i>
+              Добавить
+            </button>
+          </div>
+        </div>
+
+        <!-- VK Added Albums & Playlists Shelf -->
+        <div class="vk-playlists-section" id="vkPlaylistsSection" style="display:none">
+          <div class="vk-playlists-head">
+            <div class="vk-playlists-title"><i class="fa-solid fa-compact-disc"></i> Альбомы и плейлисты VK <span class="vk-pl-count-pill" id="vkPlaylistsCount">0</span></div>
+            <div class="vk-pl-nav-controls">
+              <button class="vk-pl-nav-btn" id="btnPlScrollLeft" onclick="scrollVkPlaylists(-1)" title="Прокрутить влево">
+                <i class="fa-solid fa-chevron-left"></i>
+              </button>
+              <button class="vk-pl-nav-btn" id="btnPlScrollRight" onclick="scrollVkPlaylists(1)" title="Прокрутить вправо">
+                <i class="fa-solid fa-chevron-right"></i>
+              </button>
+              <button class="vk-pl-nav-btn" onclick="loadVkPlaylists(true)" title="Обновить список альбомов">
+                <i class="fa-solid fa-arrows-rotate"></i>
+              </button>
+            </div>
+          </div>
+          <div class="vk-playlists-wrap" id="vkPlaylistsWrap">
+            <div class="vk-playlists-row" id="vkPlaylistsRow"></div>
+          </div>
+        </div>
+
+        <!-- Active Album / Playlist Header Bar -->
+        <div class="vk-album-bar" id="vkAlbumDetailBar" style="display:none">
+          <button class="btn-ghost" onclick="closeVkPlaylistView()" style="padding:7px 12px;font-size:12px">
+            <i class="fa-solid fa-arrow-left"></i> Все треки
+          </button>
+          <img id="vkAlbumCover" class="vk-album-bar-cover" src="" alt="Album">
+          <div class="vk-album-bar-meta">
+            <div class="vk-album-bar-title" id="vkAlbumTitle">Альбом</div>
+            <div class="vk-album-bar-sub" id="vkAlbumSub">0 треков</div>
+          </div>
+          <div class="vk-album-bar-actions">
+            <button class="btn-primary" onclick="playActiveVkPlaylist(false)" style="padding:7px 14px;font-size:12px">
+              <i class="fa-solid fa-play"></i> Слушать
+            </button>
+            <button class="btn-ghost" onclick="playActiveVkPlaylist(true)" style="padding:7px 12px;font-size:12px" title="Случайный порядок">
+              <i class="fa-solid fa-shuffle"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="track-table" id="myMusicTrackList"></div>
+      </section>
+
+      <!-- View: Local Files -->
+      <section class="view-section" id="view-local">
+        <div class="section-header">
+          <h2 class="section-title"><span class="section-icon-badge" style="color:#38bdf8;background:rgba(56,189,248,0.14)"><i class="fa-solid fa-laptop-file"></i></span> Локальная музыка на компьютере</h2>
+          <div class="section-actions">
+            <button class="btn-primary" onclick="scanLocalMusic()">
+              <i class="fa-solid fa-arrows-rotate"></i>
+              Сканировать папку «Музыка»
+            </button>
+            <button class="btn-ghost pc-only" onclick="openDownloadsFolder()" title="Открыть папку со скачанными MP3">
+              <i class="fa-solid fa-folder-open"></i>
+              Папка загрузок MP3
+            </button>
+          </div>
+        </div>
+
+        <!-- Android Offline VK Audio Cache -->
+        <div class="offline-cache-card android-only" id="offlineCacheCard">
+          <div class="offline-cache-header">
+            <div style="display:flex;align-items:center;gap:12px">
+              <div class="settings-icon-badge" style="width:42px;height:42px;border-radius:12px;font-size:18px">
+                <i class="fa-solid fa-cloud-arrow-down"></i>
+              </div>
+              <div>
+                <div class="offline-cache-title">Офлайн кэш VK Музыки</div>
+                <div class="offline-cache-sub" id="offlineCacheStats">0 треков · 0 МБ — доступно без интернета</div>
+              </div>
+            </div>
+            <div class="offline-cache-actions">
+              <button class="btn-primary" id="btnPlayCache" onclick="playCachedTracks()" style="padding:8px 14px;font-size:12px">
+                <i class="fa-solid fa-play"></i> Слушать
+              </button>
+              <button class="btn-ghost" id="btnClearCache" onclick="clearAudioCache()" style="padding:8px 12px;font-size:12px" title="Очистить кэш">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </div>
+          </div>
+          <div class="track-table" id="cachedTrackList"></div>
+        </div>
+
+        <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+          <i class="fa-solid fa-cloud-arrow-up"></i>
+          <h3>Перетащите аудиофайлы сюда</h3>
+          <p>Поддерживаются форматы MP3, WAV, FLAC, OGG, AAC</p>
+          <input type="file" id="fileInput" multiple accept="audio/*" style="display:none" onchange="handleFileSelect(event)">
+        </div>
+
+        <div class="track-table" id="localTrackList"></div>
+      </section>
+
+      <!-- View: OBS Stream Widget -->
+      <section class="view-section" id="view-obs">
+        <div class="section-header">
+          <div style="display:flex;align-items:center;gap:12px">
+            <h2 class="section-title" style="margin:0"><span class="section-icon-badge" style="color:#a855f7;background:rgba(168,85,247,0.14)"><i class="fa-solid fa-video"></i></span> Студия виджетов OBS</h2>
+            <span class="hero-tag" style="font-size:11px;padding:3px 10px">10 СТИЛЕЙ • ULTRA HD</span>
+          </div>
+          <div class="section-actions">
+            <button class="btn-primary" onclick="copyObsUrl()">
+              <i class="fa-solid fa-copy"></i>
+              Скопировать ссылку для OBS
+            </button>
+            <button class="btn-ghost" onclick="ipcSend('open_url', { url: 'http://localhost:37456/widget' })">
+              <i class="fa-solid fa-arrow-up-right-from-square"></i>
+              В браузере
+            </button>
+            <button class="btn-ghost" onclick="ipcSend('open_folder')">
+              <i class="fa-solid fa-folder-open"></i>
+              Папка с файлом
+            </button>
+          </div>
+        </div>
+
+        <!-- Studio Playground Card -->
+        <div class="obs-studio-card">
+          <!-- Preview Header with Backdrop Switchers -->
+          <div class="obs-preview-header">
+            <div class="obs-preview-badge">
+              <i class="fa-solid fa-circle-dot" style="color:#ef4444;font-size:9px"></i>
+              <span>ЖИВОЙ ПРЕДПРОСМОТР В РЕАЛЬНОМ ВРЕМЕНИ</span>
+            </div>
+            <div class="obs-backdrop-switchers">
+              <span style="font-size:11px;color:var(--text-muted);font-weight:600">Фон стрима:</span>
+              <button class="obs-bg-btn active" onclick="setObsPreviewBg('studio', this)" title="Тёмная студия">
+                <i class="fa-solid fa-moon"></i> Студия
+              </button>
+              <button class="obs-bg-btn" onclick="setObsPreviewBg('alpha', this)" title="Прозрачная сетка (Alpha)">
+                <i class="fa-solid fa-border-all"></i> Сетка (Alpha)
+              </button>
+              <button class="obs-bg-btn" onclick="setObsPreviewBg('neon', this)" title="Киберпанк игра">
+                <i class="fa-solid fa-gamepad"></i> Гейминг
+              </button>
+              <button class="obs-bg-btn" onclick="setObsPreviewBg('lofi', this)" title="Уютный Lo-Fi фон">
+                <i class="fa-solid fa-mug-hot"></i> Lo-Fi
+              </button>
+            </div>
+          </div>
+
+          <!-- Preview Stage -->
+          <div class="obs-preview-stage bg-studio" id="obsPreviewStage">
+            <div class="obs-dim-badge" id="obsDimBadge">Размер источника в OBS: 500 × 140 px</div>
+            <iframe id="obsPreviewIframe" src="about:blank" scrolling="no" allowtransparency="true"></iframe>
+          </div>
+
+          <!-- Quick URL Bar -->
+          <div class="obs-url-container">
+            <div class="obs-url-icon"><i class="fa-solid fa-link"></i></div>
+            <input type="text" class="obs-url-input" id="obsUrlInput" value="http://localhost:37456/widget?style=vinyl&accent=blue&scale=100" readonly>
+            <button class="btn-primary" id="btnCopyObsUrl" onclick="copyObsUrl()" style="white-space:nowrap;padding:10px 20px">
+              <i class="fa-solid fa-copy"></i> Скопировать
+            </button>
+          </div>
+
+          <!-- Options & Toggles Bar -->
+          <div class="obs-controls-bar">
+            <!-- Palette Accent Selector -->
+            <div class="obs-control-group">
+              <span class="obs-control-label">Цветовой акцент:</span>
+              <div class="obs-palettes">
+                <button class="obs-palette-dot active" style="--dot-color:#2787f5" onclick="setObsAccent('blue', this)" title="Mex Blue"></button>
+                <button class="obs-palette-dot" style="--dot-color:#00f2fe" onclick="setObsAccent('cyan', this)" title="Cyber Cyan"></button>
+                <button class="obs-palette-dot" style="--dot-color:#ff007f" onclick="setObsAccent('pink', this)" title="Hot Pink"></button>
+                <button class="obs-palette-dot" style="--dot-color:#a855f7" onclick="setObsAccent('purple', this)" title="Electric Purple"></button>
+                <button class="obs-palette-dot" style="--dot-color:#10b981" onclick="setObsAccent('green', this)" title="Emerald Green"></button>
+                <button class="obs-palette-dot" style="--dot-color:#f59e0b" onclick="setObsAccent('gold', this)" title="Sunset Gold"></button>
+                <button class="obs-palette-dot" style="--dot-color:#ef4444" onclick="setObsAccent('red', this)" title="Crimson Red"></button>
+              </div>
+            </div>
+
+            <!-- Scale Selector -->
+            <div class="obs-control-group">
+              <span class="obs-control-label">Масштаб:</span>
+              <div class="obs-scale-buttons">
+                <button class="obs-scale-btn" onclick="setObsScale('75', this)">75%</button>
+                <button class="obs-scale-btn active" onclick="setObsScale('100', this)">100%</button>
+                <button class="obs-scale-btn" onclick="setObsScale('125', this)">125%</button>
+                <button class="obs-scale-btn" onclick="setObsScale('150', this)">150%</button>
+              </div>
+            </div>
+
+            <!-- Feature Checkboxes -->
+            <div class="obs-checkbox-group">
+              <label class="obs-checkbox-label">
+                <input type="checkbox" id="obsHidePaused" onchange="updateObsWidgetUrl()">
+                <span>Скрывать при паузе</span>
+              </label>
+              <label class="obs-checkbox-label">
+                <input type="checkbox" id="obsShowProgress" checked onchange="updateObsWidgetUrl()">
+                <span>Прогресс-бар</span>
+              </label>
+              <label class="obs-checkbox-label">
+                <input type="checkbox" id="obsShowEq" checked onchange="updateObsWidgetUrl()">
+                <span>Анимация EQ</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Style Selection Title -->
+          <div style="margin-top:24px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between">
+            <span style="font-size:13px;font-weight:700;color:var(--text-secondary);letter-spacing:0.5px;text-transform:uppercase">
+              Выберите тему оформления виджета:
+            </span>
+            <span style="font-size:12px;color:var(--text-muted)">Нажмите на карточку стиля для мгновенной примерки</span>
+          </div>
+
+          <!-- 10 Obs Styles Cards Grid -->
+          <div class="obs-styles-grid">
+            <!-- 1. Vinyl -->
+            <div class="obs-style-card active" data-style="vinyl" onclick="setObsStyle('vinyl', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, #1e1e2f, #0f0f18);color:#2787f5">
+                <i class="fa-solid fa-compact-disc fa-spin-pulse"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">Вращающийся винил</div>
+                <div class="obs-style-desc">Пластинка с канавками, бликом и тонармом</div>
+              </div>
+              <span class="obs-style-tag">ХИТ</span>
+            </div>
+
+            <!-- 2. Pill -->
+            <div class="obs-style-card" data-style="pill" onclick="setObsStyle('pill', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, #1a2238, #0d111e);color:#38bdf8">
+                <i class="fa-solid fa-capsules"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">Dynamic Pill</div>
+                <div class="obs-style-desc">Ультра-компактный стиль в виде капсулы</div>
+              </div>
+              <span class="obs-style-tag">MINI</span>
+            </div>
+
+            <!-- 3. Neon -->
+            <div class="obs-style-card" data-style="neon" onclick="setObsStyle('neon', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, #2a0845, #6441a5);color:#00f2fe">
+                <i class="fa-solid fa-bolt"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">Cyberpunk Neon</div>
+                <div class="obs-style-desc">Светящиеся лазерные рамки и кибер-сканеры</div>
+              </div>
+              <span class="obs-style-tag">CYBER</span>
+            </div>
+
+            <!-- 4. Glass -->
+            <div class="obs-style-card" data-style="glass" onclick="setObsStyle('glass', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0.02));color:#e0e7ff">
+                <i class="fa-solid fa-cubes-stacked"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">Frosted Aero Glass</div>
+                <div class="obs-style-desc">Матовый стеклянный блюр с мягким глянцем</div>
+              </div>
+              <span class="obs-style-tag">AERO</span>
+            </div>
+
+            <!-- 5. Cassette -->
+            <div class="obs-style-card" data-style="cassette" onclick="setObsStyle('cassette', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, #451a03, #1c1917);color:#f59e0b">
+                <i class="fa-solid fa-tape"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">Ретро-кассета 80-х</div>
+                <div class="obs-style-desc">Винтажная кассета с вращающимися бобинами</div>
+              </div>
+              <span class="obs-style-tag">RETRO</span>
+            </div>
+
+            <!-- 6. Arcade -->
+            <div class="obs-style-card" data-style="arcade" onclick="setObsStyle('arcade', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, #1e1b4b, #09090b);color:#10b981">
+                <i class="fa-solid fa-gamepad"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">8-Bit Pixel Arcade</div>
+                <div class="obs-style-desc">Пиксельный шрифт, аркадный CRT-стиль</div>
+              </div>
+              <span class="obs-style-tag">PIXEL</span>
+            </div>
+
+            <!-- 7. Spectrum -->
+            <div class="obs-style-card" data-style="spectrum" onclick="setObsStyle('spectrum', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, #0f172a, #0284c7);color:#38bdf8">
+                <i class="fa-solid fa-chart-simple"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">Спектрум-эквалайзер</div>
+                <div class="obs-style-desc">16-полосный динамический звуковой эквалайзер</div>
+              </div>
+              <span class="obs-style-tag">AUDIO</span>
+            </div>
+
+            <!-- 8. Spotify -->
+            <div class="obs-style-card" data-style="spotify" onclick="setObsStyle('spotify', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, #064e3b, #022c22);color:#22c55e">
+                <i class="fa-brands fa-spotify"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">Spotify Dark</div>
+                <div class="obs-style-desc">Классический строгий тёмный виджет со звуковой волной</div>
+              </div>
+              <span class="obs-style-tag">DARK</span>
+            </div>
+
+            <!-- 9. Apple Music -->
+            <div class="obs-style-card" data-style="apple" onclick="setObsStyle('apple', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, #831843, #500724);color:#f43f5e">
+                <i class="fa-brands fa-apple"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">Apple Music Glow</div>
+                <div class="obs-style-desc">Мягкое амбиентное свечение и динамические тени</div>
+              </div>
+              <span class="obs-style-tag">GLOW</span>
+            </div>
+
+            <!-- 10. Ticker -->
+            <div class="obs-style-card" data-style="ticker" onclick="setObsStyle('ticker', this)">
+              <div class="obs-style-icon-wrap" style="background:linear-gradient(135deg, #18181b, #09090b);color:#a855f7">
+                <i class="fa-solid fa-bars-staggered"></i>
+              </div>
+              <div class="obs-style-info">
+                <div class="obs-style-title">Бегущая строка / Marquee</div>
+                <div class="obs-style-desc">Минималистичная полоса для нижнего края стрима</div>
+              </div>
+              <span class="obs-style-tag">STREAM</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Instructions Card -->
+        <div class="hero-banner" style="background:var(--bg-card);padding:24px;border:1px solid var(--border-color);border-radius:14px">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+            <i class="fa-solid fa-circle-question" style="color:var(--accent);font-size:20px"></i>
+            <h3 style="font-size:16px;margin:0">Как настроить виджет в OBS Studio за 30 секунд</h3>
+          </div>
+          <ol style="margin-left:22px;font-size:13px;color:var(--text-secondary);line-height:1.9">
+            <li>В OBS Studio в блоке <b>«Источники» (Sources)</b> нажмите кнопку <b>«+»</b>.</li>
+            <li>Выберите источник <b>«Браузер» (Browser Source)</b>. Назовите его, например, <code>Mex Player</code>.</li>
+            <li>В поле <b>URL</b> вставьте скопированную ссылку (кнопка «Скопировать ссылку для OBS» выше).</li>
+            <li>Укажите размеры: <b id="obsGuideDimensions">Ширина: 500 px, Высота: 140 px</b> (виджет автоматически адаптируется).</li>
+            <li>Включите галочки <b>«Выключать источник, когда он невидим»</b> и <b>«Обновлять браузер, когда сцена становится активной»</b>.</li>
+            <li>Нажмите <b>«ОК»</b> — виджет сразу отобразится на стриме с анимацией и прозрачным фоном!</li>
+          </ol>
+
+          <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border-color);display:flex;align-items:flex-start;gap:12px">
+            <i class="fa-solid fa-file-lines" style="color:#38bdf8;font-size:18px;margin-top:2px"></i>
+            <div>
+              <h4 style="font-size:13px;color:var(--text-primary);margin:0 0 4px 0">Альтернатива: Текстовый источник «Текст (GDI+)»</h4>
+              <p style="font-size:12px;color:var(--text-muted);margin:0;line-height:1.6">
+                Плеер параллельно обновляет текстовый файл <b>current_track.txt</b> в рабочей папке программы при смене трека или радиостанции. В свойствах источника «Текст» в OBS поставьте флаг <b>«Чтение из файла»</b> и укажите файл <code>current_track.txt</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View: Settings -->
+      <section class="view-section" id="view-settings">
+        <div class="section-header">
+          <h2 class="section-title"><span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-solid fa-gear"></i></span> Настройки плеера и темы</h2>
+        </div>
+
+        <!-- Themes Card -->
+        <div class="settings-card" style="margin-bottom:20px">
+          <div class="settings-card-header">
+            <div class="settings-icon-badge" style="background:linear-gradient(135deg,#2787f5,#a855f7)">
+              <i class="fa-solid fa-palette"></i>
+            </div>
+            <div>
+              <h3 class="settings-card-title">Темы оформления</h3>
+              <p class="settings-card-desc">Выберите цветовую схему интерфейса плеера — изменения применяются мгновенно.</p>
+            </div>
+          </div>
+          <div class="themes-grid" id="themesGrid">
+            <div class="theme-card active" data-theme="midnight" onclick="setAppTheme('midnight')">
+              <div class="theme-swatches">
+                <span style="background:#0c0d14"></span>
+                <span style="background:#151824"></span>
+                <span style="background:#2787f5"></span>
+              </div>
+              <div class="theme-card-body">
+                <div class="theme-card-title"><i class="fa-solid fa-moon"></i> Mex Midnight</div>
+                <div class="theme-card-sub">Классическая тёмная</div>
+              </div>
+              <i class="fa-solid fa-circle-check theme-check"></i>
+            </div>
+
+            <div class="theme-card" data-theme="cyberpunk" onclick="setAppTheme('cyberpunk')">
+              <div class="theme-swatches">
+                <span style="background:#090714"></span>
+                <span style="background:#16102b"></span>
+                <span style="background:#ff007f"></span>
+              </div>
+              <div class="theme-card-body">
+                <div class="theme-card-title"><i class="fa-solid fa-bolt"></i> Cyberpunk Neon</div>
+                <div class="theme-card-sub">Неоновый киберпанк</div>
+              </div>
+              <i class="fa-solid fa-circle-check theme-check"></i>
+            </div>
+
+            <div class="theme-card" data-theme="emerald" onclick="setAppTheme('emerald')">
+              <div class="theme-swatches">
+                <span style="background:#0b110e"></span>
+                <span style="background:#131f19"></span>
+                <span style="background:#1db954"></span>
+              </div>
+              <div class="theme-card-body">
+                <div class="theme-card-title"><i class="fa-solid fa-leaf"></i> Emerald Studio</div>
+                <div class="theme-card-sub">Изумрудный графит</div>
+              </div>
+              <i class="fa-solid fa-circle-check theme-check"></i>
+            </div>
+
+            <div class="theme-card" data-theme="amethyst" onclick="setAppTheme('amethyst')">
+              <div class="theme-swatches">
+                <span style="background:#0f0b1a"></span>
+                <span style="background:#1b142e"></span>
+                <span style="background:#9b5de5"></span>
+              </div>
+              <div class="theme-card-body">
+                <div class="theme-card-title"><i class="fa-solid fa-gem"></i> Amethyst Velvet</div>
+                <div class="theme-card-sub">Глубокий аметист</div>
+              </div>
+              <i class="fa-solid fa-circle-check theme-check"></i>
+            </div>
+
+            <div class="theme-card" data-theme="sunset" onclick="setAppTheme('sunset')">
+              <div class="theme-swatches">
+                <span style="background:#140e0b"></span>
+                <span style="background:#211712"></span>
+                <span style="background:#f59e0b"></span>
+              </div>
+              <div class="theme-card-body">
+                <div class="theme-card-title"><i class="fa-solid fa-sun"></i> Sunset Amber</div>
+                <div class="theme-card-sub">Тёплый янтарный</div>
+              </div>
+              <i class="fa-solid fa-circle-check theme-check"></i>
+            </div>
+
+            <div class="theme-card" data-theme="light" onclick="setAppTheme('light')">
+              <div class="theme-swatches">
+                <span style="background:#f3f5f9"></span>
+                <span style="background:#ffffff"></span>
+                <span style="background:#2787f5"></span>
+              </div>
+              <div class="theme-card-body">
+                <div class="theme-card-title"><i class="fa-solid fa-snowflake"></i> Arctic Light</div>
+                <div class="theme-card-sub">Светлая тема</div>
+              </div>
+              <i class="fa-solid fa-circle-check theme-check"></i>
+            </div>
+
+            <div class="theme-card" data-theme="material" onclick="setAppTheme('material')">
+              <div class="theme-swatches">
+                <span style="background:#121212"></span>
+                <span style="background:#1e1e1e"></span>
+                <span style="background:#bb86fc"></span>
+              </div>
+              <div class="theme-card-body">
+                <div class="theme-card-title"><i class="fa-solid fa-layer-group"></i> Material Design</div>
+                <div class="theme-card-sub">Слои и глубина Google</div>
+              </div>
+              <i class="fa-solid fa-circle-check theme-check"></i>
+            </div>
+
+            <div class="theme-card" data-theme="flat" onclick="setAppTheme('flat')">
+              <div class="theme-swatches">
+                <span style="background:#233140"></span>
+                <span style="background:#2c3e50"></span>
+                <span style="background:#1abc9c"></span>
+              </div>
+              <div class="theme-card-body">
+                <div class="theme-card-title"><i class="fa-solid fa-shapes"></i> Flat Design</div>
+                <div class="theme-card-sub">Плоский минимализм</div>
+              </div>
+              <i class="fa-solid fa-circle-check theme-check"></i>
+            </div>
+          </div>
+        </div>
+
+        <!-- Android Exclusive Perks Card -->
+        <div class="settings-card android-only-block" id="androidPerksCard" style="margin-bottom:20px">
+          <div class="settings-card-header">
+            <div class="settings-icon-badge" style="background:linear-gradient(135deg,#10b981,#0ea5e9)">
+              <i class="fa-solid fa-mobile-screen"></i>
+            </div>
+            <div>
+              <h3 class="settings-card-title">Фишки Android</h3>
+              <p class="settings-card-desc">Жесты, встряхивание, виброотклик, автопауза наушников и фоновая работа.</p>
+            </div>
+          </div>
+
+          <div class="settings-list">
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-bolt"></i> Встряхнуть → следующий трек</div>
+                <div class="setting-sub">Встряхните телефон во время игры, чтобы переключить на следующий трек</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="setAndroidShake" onchange="updateAndroidPerk('shakeToSkip', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-sun"></i> Не гасить экран (для авто)</div>
+                <div class="setting-sub">Экран не выключается, пока открыт Mex Player (удобно на подставке)</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="setAndroidKeepScreen" onchange="updateAndroidPerk('keepScreenOn', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-wave-square"></i> Виброотклик (Haptic)</div>
+                <div class="setting-sub">Мягкая вибрация при свайпах, переключении треков и лайках</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="setAndroidHaptic" checked onchange="updateAndroidPerk('haptic', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-palette"></i> Material You (Цвет обоев Android 12–17)</div>
+                <div class="setting-sub">Подстраивать акцентный цвет плеера под обои вашего телефона</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="setAndroidMaterialYou" onchange="updateAndroidPerk('materialYou', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-battery-full"></i> Работа в фоне без ограничений</div>
+                <div class="setting-sub">Откройте настройки батареи и выберите «Нет ограничений» для Mex Player</div>
+              </div>
+              <button class="btn-ghost" style="padding:7px 12px;font-size:12px;white-space:nowrap" onclick="openAndroidBatterySettings()">
+                Настроить
+              </button>
+            </div>
+          </div>
+
+          <div class="android-gestures-hint">
+            <i class="fa-solid fa-headphones"></i>
+            <span>Автопауза при отключении наушников и умный AudioFocus включены · Свайп влево/вправо по мини-плееру и обложке переключает треки</span>
+          </div>
+        </div>
+
+        <!-- Program Settings Card -->
+        <div class="settings-card" style="margin-bottom:20px">
+          <div class="settings-card-header">
+            <div class="settings-icon-badge" style="background:linear-gradient(135deg,#0ea5e9,#2563eb)">
+              <i class="fa-solid fa-sliders"></i>
+            </div>
+            <div>
+              <h3 class="settings-card-title">Настройки программы</h3>
+              <p class="settings-card-desc">Поведение плеера, внешний вид списков, уведомления и параметры запуска.</p>
+            </div>
+          </div>
+
+          <div class="settings-list">
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-door-open"></i> Стартовый раздел при запуске</div>
+                <div class="setting-sub">Какая вкладка открывается первой при старте приложения</div>
+              </div>
+              <select class="setting-select" id="settingStartupTab" onchange="updateAppSetting('startupTab', this.value)">
+                <option value="home">Главная</option>
+                <option value="radio">Радио</option>
+                <option value="mymusic">Моя музыка</option>
+                <option value="local">Локальные треки</option>
+              </select>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-clock-rotate-left"></i> Запоминать последний трек</div>
+                <div class="setting-sub">Восстанавливать последний игравший трек при открытии плеера</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="settingRememberTrack" checked onchange="updateAppSetting('rememberTrack', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-circle-play"></i> Автовоспроизведение при запуске</div>
+                <div class="setting-sub">Автоматически продолжать воспроизведение последнего трека</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="settingAutoplay" onchange="updateAppSetting('autoplayOnStart', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-list"></i> Компактный список треков</div>
+                <div class="setting-sub">Уменьшенная высота строк, чтобы на экране помещалось больше музыки</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="settingCompactMode" onchange="updateAppSetting('compactMode', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-wand-magic-sparkles"></i> Анимации и плавные эффекты</div>
+                <div class="setting-sub">Отключите для максимального быстродействия на слабых ПК</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="settingAnimations" checked onchange="updateAppSetting('animations', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-bell"></i> Всплывающие уведомления</div>
+                <div class="setting-sub">Показывать подсказки о переключении режимов и сохранении настроек</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="settingToasts" checked onchange="updateAppSetting('toasts', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-footer-actions">
+            <button class="btn-ghost" onclick="resetAppSettings()">
+              <i class="fa-solid fa-rotate-left"></i> Сбросить настройки
+            </button>
+          </div>
+        </div>
+
+        <div class="hero-banner" style="margin-bottom:20px">
+          <h3 style="font-size:16px;margin-bottom:8px"><i class="fa-brands fa-vk" style="color:var(--accent);margin-right:8px"></i> Синхронизация с ВКонтакте</h3>
+          <p class="hero-desc">Подключите ваш токен VK для доступа к полному каталогу вашей музыки, плейлистам и рекомендациям.</p>
+          <button class="btn-primary" onclick="openModal('authModal')"><i class="fa-solid fa-key"></i> Подключить токен VK</button>
+        </div>
+
+        <!-- Auto-Update via GitHub Releases Card -->
+        <div class="settings-card" id="updateSettingsCard" style="margin-bottom:20px">
+          <div class="settings-card-header">
+            <div class="settings-icon-badge" style="background:linear-gradient(135deg,#00d4ff,#2787f5)">
+              <i class="fa-solid fa-cloud-arrow-down"></i>
+            </div>
+            <div style="flex:1">
+              <h3 class="settings-card-title">Обновления Mex Player <span id="appVersionBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(39,135,245,0.18);color:var(--accent);margin-left:6px">v0.0.1</span></h3>
+              <p class="settings-card-desc" id="updateStatusText">Автоматическая проверка новых релизов на GitHub включена.</p>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px">
+            <button class="btn-ghost" id="btnCheckUpdates" onclick="checkForAppUpdates(true)">
+              <i class="fa-solid fa-arrows-rotate"></i> Проверить обновления
+            </button>
+            <button class="btn-primary" id="btnInstallUpdate" style="display:none" onclick="installAppUpdate()">
+              <i class="fa-solid fa-download"></i> Установить обновление
+            </button>
+            <button class="btn-ghost" onclick="ipcSend('open_url', { url: 'https://github.com/Mextrim/Mex-Player-VK/releases' })">
+              <i class="fa-brands fa-github"></i> Релизы GitHub
+            </button>
+          </div>
+        </div>
+
+        <!-- Discord Rich Presence Card -->
+        <div class="discord-settings-card" style="margin-bottom:20px">
+          <div class="discord-card-header">
+            <div class="discord-title-box">
+              <div class="discord-icon-badge">
+                <i class="fa-brands fa-discord"></i>
+              </div>
+              <div>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <h3 style="font-size:16px;font-weight:700;margin:0">Discord Rich Presence</h3>
+                  <span class="discord-status-badge" id="discordStatusBadge">
+                    <span class="status-dot"></span>
+                    <span id="discordStatusText">Проверка связи...</span>
+                  </span>
+                </div>
+                <p class="hero-desc" style="margin-top:4px">
+                  Транслирует играющий трек, радиостанцию, обложку и время звучания в ваш профиль Discord в реальном времени.
+                </p>
+              </div>
+            </div>
+            <label class="toggle-switch" title="Включить / Выключить Discord RPC">
+              <input type="checkbox" id="discordRpcToggle" checked onchange="toggleDiscordRpc(this.checked)">
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <!-- Interactive Discord Profile Live Preview -->
+          <div class="discord-preview-wrap">
+            <div class="discord-preview-label">
+              <i class="fa-solid fa-eye" style="margin-right:6px"></i> Предпросмотр профиля в Discord
+            </div>
+            <div class="discord-profile-card">
+              <div class="discord-profile-header">
+                <div class="discord-avatar-wrap">
+                  <div class="discord-avatar" id="discordAvatar">
+                    <i class="fa-solid fa-user"></i>
+                  </div>
+                  <div class="discord-avatar-status" id="discordAvatarStatus"></div>
+                </div>
+                <div class="discord-user-info">
+                  <div class="discord-username" id="discordUsername">Пользователь</div>
+                  <div class="discord-activity-tag">СЛУШАЕТ MEX PLAYER</div>
+                </div>
+              </div>
+
+              <div class="discord-activity-box">
+                <div class="discord-art-box">
+                  <img id="discordPreviewCover" src="https://cdn.discordapp.com/app-assets/1575029335943946250/1575029411252539552.png" alt="Cover">
+                  <div class="discord-small-badge" title="Mex Player">
+                    <img src="https://cdn.discordapp.com/app-assets/1575029335943946250/1575029411252539552.png" style="width:100%;height:100%;border-radius:50%;object-fit:cover">
+                  </div>
+                </div>
+                <div class="discord-meta-box">
+                  <div class="discord-track-title" id="discordPreviewTitle">Mex Player</div>
+                  <div class="discord-track-artist" id="discordPreviewArtist">Музыка под твой вайб</div>
+                  <div class="discord-track-album" id="discordPreviewAlbum">Mex Player</div>
+                  <div class="discord-track-time" id="discordPreviewTime">0:00 / 3:00</div>
+                  <div class="discord-btn-mock">Слушать в Mex Player</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-banner" id="keyboardShortcutsCard">
+          <h3 style="font-size:16px;margin-bottom:8px"><i class="fa-solid fa-keyboard" style="color:var(--accent);margin-right:8px"></i> Горячие клавиши плеера</h3>
+          <p class="hero-desc" style="line-height:1.8">
+            <b>Пробел</b> — Воспроизведение / Пауза<br>
+            <b>Ctrl + Вправо</b> — Следующий трек<br>
+            <b>Ctrl + Влево</b> — Предыдущий трек<br>
+            <b>Влево / Вправо</b> — Перемотка на 5 секунд<br>
+            <b>Вверх / Вниз</b> — Громкость<br>
+            <b>M</b> — Отключить / Включить звук<br>
+            <b>F</b> — Полноэкранный / Мини режим
+          </p>
+        </div>
+      </section>
+
+      <!-- Search Results View -->
+      <section class="view-section" id="view-search">
+        <div class="section-header">
+          <h2 class="section-title" id="searchHeader">Результаты поиска</h2>
+        </div>
+
+        <div id="vkSearchSection" style="margin-bottom:24px">
+          <div class="section-header" style="margin-bottom:10px">
+            <h3 class="section-title" style="font-size:15px"><span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-brands fa-vk"></i></span> Поиск в VK Музыке <span id="vkSearchCount" style="font-size:12px;color:var(--text-muted);font-weight:500;margin-left:6px"></span></h3>
+          </div>
+          <div class="track-table" id="vkSearchTrackList"></div>
+        </div>
+
+        <div id="localSearchSection">
+          <div class="section-header" style="margin-bottom:10px">
+            <h3 class="section-title" style="font-size:15px"><span class="section-icon-badge" style="color:#38bdf8;background:rgba(56,189,248,0.14)"><i class="fa-solid fa-radio"></i></span> В вашей коллекции и радио</h3>
+          </div>
+          <div class="track-table" id="searchTrackList"></div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Audio Visualizer Overlay -->
+  <div class="visualizer-pane" id="visPane">
+    <canvas id="visCanvas"></canvas>
+  </div>
+
+  <!-- Bottom Player Bar -->
+  <footer class="player-bar">
+    <!-- Left: Track Meta -->
+    <div class="player-track">
+      <div class="player-cover" id="playerCover" onclick="toggleNowPlayingView()" title="Открыть экран «Сейчас играет»" style="cursor:pointer">
+        <img id="trackCoverImg" src="logo.svg" alt="Mex Player">
+        <div class="player-cover-expand"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></div>
+      </div>
+      <div class="player-meta" onclick="toggleNowPlayingView()">
+        <div class="player-title" id="trackTitle">Mex Player</div>
+        <div class="player-artist" id="trackArtist">Выберите трек для воспроизведения</div>
+      </div>
+      <div class="player-track-actions">
+        <button class="track-act-btn" id="btnAddCurrentVk" title="Добавить к себе на страницу VK" onclick="addCurrentToVkPage()" style="display:none">
+          <i class="fa-solid fa-plus" id="currentAddVkIcon"></i>
+        </button>
+        <button class="track-act-btn" id="btnLikeCurrent" title="В избранное" onclick="toggleCurrentFavorite()">
+          <i class="fa-regular fa-heart" id="currentLikeIcon"></i>
+        </button>
+        <button type="button" class="track-act-btn" id="btnDownloadCurrent" title="Скачать MP3" aria-label="Скачать текущий трек в MP3" onclick="downloadCurrentTrack()">
+          <i class="fa-solid fa-download"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Center: Playback Controls -->
+    <div class="player-center">
+      <div class="controls-row">
+        <button class="ctrl-btn" id="btnShuffle" title="Случайный порядок" onclick="toggleShuffle()">
+          <i class="fa-solid fa-shuffle"></i>
+        </button>
+        <button class="ctrl-btn" title="Предыдущий трек" onclick="prevTrack()">
+          <i class="fa-solid fa-backward-step"></i>
+        </button>
+        <button class="ctrl-btn ctrl-btn-play" id="btnPlayPause" title="Воспроизвести / Пауза" onclick="togglePlay()">
+          <i class="fa-solid fa-play" id="playIcon"></i>
+        </button>
+        <button class="ctrl-btn" title="Следующий трек" onclick="nextTrack()">
+          <i class="fa-solid fa-forward-step"></i>
+        </button>
+        <button class="ctrl-btn" id="btnRepeat" title="Повтор" onclick="toggleRepeat()">
+          <i class="fa-solid fa-repeat"></i>
+        </button>
+      </div>
+
+      <div class="playback-row" id="playbackRow">
+        <span class="time-label" id="currentTimeLabel">0:00</span>
+        <div class="seekbar-container" id="seekbarContainer" onclick="seek(event)" onmousemove="handleSeekHover(event)">
+          <div class="seekbar-bg">
+            <div class="seekbar-fill" id="seekbarFill"></div>
+          </div>
+          <div class="seekbar-thumb" id="seekbarThumb"></div>
+        </div>
+        <span class="time-label" id="durationLabel">0:00</span>
+      </div>
+      <div class="radio-live-bar" id="radioLiveBar">
+        <span class="live-badge-time"><span class="live-pulse-dot"></span>ПРЯМОЙ ЭФИР • LIVE</span>
+      </div>
+    </div>
+
+    <!-- Right: Tools & Volume -->
+    <div class="player-right">
+      <button class="speed-pill-btn" id="btnRadioQuality" style="display:none" title="Качество потока" onclick="openRadioQualityMenu(currentTrack && currentTrack.stationId, this)"></button>
+
+      <button class="ctrl-btn" id="btnQueueToggle" title="Очередь воспроизведения" onclick="toggleQueueDrawer()">
+        <i class="fa-solid fa-list-ol"></i>
+      </button>
+
+      <button class="ctrl-btn" id="btnVisToggle" title="Визуализатор звука" onclick="toggleVisualizer()">
+        <i class="fa-solid fa-chart-simple"></i>
+      </button>
+
+      <button class="ctrl-btn" title="Эквалайзер и эффекты" onclick="openModal('eqModal')">
+        <i class="fa-solid fa-sliders"></i>
+      </button>
+
+      <button class="ctrl-btn" title="Режим «Сейчас играет»" onclick="toggleNowPlayingView()">
+        <i class="fa-solid fa-expand"></i>
+      </button>
+
+      <div class="vol-container">
+        <button class="ctrl-btn" id="btnMute" title="Звук" onclick="toggleMute()">
+          <i class="fa-solid fa-volume-high" id="volIcon"></i>
+        </button>
+        <input type="range" class="vol-slider" id="volSlider" min="0" max="100" value="80" oninput="setVolume(this.value)">
+      </div>
+    </div>
+  </footer>
+
+  <!-- Modal: 10-Band Equalizer -->
+  <div class="modal-overlay" id="eqModal" onclick="closeModalOnBackdrop(event, 'eqModal')">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-sliders" style="margin-right:8px;color:var(--accent)"></i> 10-полосный эквалайзер</h3>
+        <button class="modal-close" onclick="closeModal('eqModal')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <div class="eq-presets">
+        <button class="eq-preset-btn active" onclick="applyEqPreset('flat', this)">По умолчанию</button>
+        <button class="eq-preset-btn" onclick="applyEqPreset('bass', this)">Бас-буст</button>
+        <button class="eq-preset-btn" onclick="applyEqPreset('rock', this)">Рок</button>
+        <button class="eq-preset-btn" onclick="applyEqPreset('pop', this)">Поп</button>
+        <button class="eq-preset-btn" onclick="applyEqPreset('vocal', this)">Вокал</button>
+        <button class="eq-preset-btn" onclick="applyEqPreset('electronic', this)">Электроника</button>
+      </div>
+
+      <div class="eq-sliders-row" id="eqSlidersRow">
+        <!-- 10 frequency bands generated in JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide-over Play Queue Drawer -->
+  <aside class="queue-drawer" id="queueDrawer">
+    <div class="queue-header">
+      <div class="queue-title"><i class="fa-solid fa-list-ol"></i> Очередь <span class="badge" id="queueCountBadge">0</span></div>
+      <button class="modal-close" onclick="toggleQueueDrawer(false)"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="queue-list" id="queueList"></div>
+  </aside>
+
+  <!-- Fullscreen Ambient Now Playing Overlay -->
+  <div class="now-playing-overlay" id="nowPlayingOverlay">
+    <div class="np-backdrop" id="npBackdrop"></div>
+    <button class="np-close-btn" onclick="toggleNowPlayingView(false)" title="Свернуть (Esc)">
+      <i class="fa-solid fa-chevron-down"></i>
+    </button>
+    <div class="np-content">
+      <div class="np-cover-wrap" id="npCoverWrap">
+        <img id="npCoverImg" src="" alt="Cover">
+      </div>
+      <div class="np-info">
+        <div class="np-badge" id="npBadge"><i class="fa-solid fa-music"></i> СЕЙЧАС ИГРАЕТ</div>
+        <h1 class="np-title" id="npTitle">Mex Player</h1>
+        <p class="np-artist" id="npArtist">Выберите трек</p>
+        <div class="np-playback-row" id="npPlaybackRow">
+          <div class="seekbar-container np-seekbar" id="npSeekbarContainer" onclick="seek(event, 'npSeekbarContainer')">
+            <div class="seekbar-bg">
+              <div class="seekbar-fill" id="npSeekbarFill"></div>
+            </div>
+            <div class="seekbar-thumb" id="npSeekbarThumb"></div>
+          </div>
+          <div class="np-time-row">
+            <span class="time-label" id="npCurrentTime">0:00</span>
+            <span class="time-label" id="npDuration">0:00</span>
+          </div>
+        </div>
+        <div class="np-live-pill" id="npLivePill">
+          <span class="live-pulse-dot"></span> ПРЯМОЙ ЭФИР • LIVE
+        </div>
+        <div class="np-controls">
+          <button class="ctrl-btn" id="btnNpShuffle" onclick="toggleShuffle()"><i class="fa-solid fa-shuffle"></i></button>
+          <button class="ctrl-btn" onclick="prevTrack()"><i class="fa-solid fa-backward-step"></i></button>
+          <button class="ctrl-btn ctrl-btn-play np-play-btn" onclick="togglePlay()"><i class="fa-solid fa-play" id="npPlayIcon"></i></button>
+          <button class="ctrl-btn" onclick="nextTrack()"><i class="fa-solid fa-forward-step"></i></button>
+          <button class="ctrl-btn" id="btnNpRepeat" onclick="toggleRepeat()"><i class="fa-solid fa-repeat"></i></button>
+        </div>
+        <div class="np-extra-actions">
+          <button class="np-pill-btn" id="btnNpLike" onclick="toggleCurrentFavorite()" title="Нравится">
+            <i class="fa-regular fa-heart" id="npLikeIcon"></i>
+            <span>Нравится</span>
+          </button>
+          <button class="np-pill-btn android-only" id="btnNpCache" onclick="toggleCurrentCache()" title="Сохранить в офлайн-кэш">
+            <i class="fa-solid fa-cloud-arrow-down" id="npCacheIcon"></i>
+            <span id="npCacheLabel">В кэш</span>
+          </button>
+          <button type="button" class="np-pill-btn" id="btnNpDownload" onclick="downloadCurrentTrack()" title="Скачать MP3" aria-label="Скачать текущий трек в MP3">
+            <i class="fa-solid fa-download"></i>
+            <span>MP3</span>
+          </button>
+          <button class="np-pill-btn android-only" onclick="shareCurrentTrack()" title="Поделиться треком">
+            <i class="fa-solid fa-share-nodes"></i>
+            <span>Поделиться</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Legacy Android update instructions -->
+  <div class="modal-overlay" id="legacyAndroidUpdateModal" onclick="closeModalOnBackdrop(event, 'legacyAndroidUpdateModal')">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-triangle-exclamation" style="margin-right:8px;color:#f59e0b"></i> Требуется переустановка</h3>
+        <button class="modal-close" onclick="closeModal('legacyAndroidUpdateModal')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <p style="font-size:13px;color:var(--text-secondary);line-height:1.55;margin-bottom:12px">
+        Эта версия Mex Player подписана новым ключом. Android не разрешает установить её поверх версии до 1.9.6.
+      </p>
+      <ol style="font-size:13px;color:var(--text-secondary);line-height:1.65;padding-left:22px;margin:0 0 14px">
+        <li>Удалите старый Mex Player в настройках телефона.</li>
+        <li>Скачайте свежий APK по кнопке ниже и откройте его из папки «Загрузки».</li>
+        <li>Если Android спросит, разрешите установку приложений для браузера или файлового менеджера.</li>
+      </ol>
+      <p style="font-size:12px;color:var(--text-muted);line-height:1.5;margin-bottom:16px">
+        При удалении очистится офлайн-кэш и потребуется снова войти в VK. Скачанные MP3 в папке Download/Mex Player останутся.
+      </p>
+      <div style="display:flex;gap:10px">
+        <button class="btn-ghost" style="flex:1;justify-content:center" onclick="closeModal('legacyAndroidUpdateModal')">Позже</button>
+        <button class="btn-primary" style="flex:1;justify-content:center" onclick="openLatestAndroidApk()"><i class="fa-solid fa-download"></i> Открыть загрузку</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Sleep Timer -->
+  <div class="modal-overlay" id="sleepModal" onclick="closeModalOnBackdrop(event, 'sleepModal')">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-moon" style="margin-right:8px;color:#a855f7"></i> Таймер сна</h3>
+        <button class="modal-close" onclick="closeModal('sleepModal')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <p style="font-size:12px;color:var(--text-secondary);margin-bottom:14px">Плеер автоматически плавно остановит воспроизведение по истечении выбранного времени.</p>
+      <div class="sleep-options">
+        <button class="sleep-btn active" onclick="setSleepTimer(0, this)">Выключен</button>
+        <button class="sleep-btn" onclick="setSleepTimer(15, this)">15 минут</button>
+        <button class="sleep-btn" onclick="setSleepTimer(30, this)">30 минут</button>
+        <button class="sleep-btn" onclick="setSleepTimer(45, this)">45 минут</button>
+        <button class="sleep-btn" onclick="setSleepTimer(60, this)">60 минут</button>
+        <button class="sleep-btn" onclick="setSleepTimer(-1, this)">В конце трека</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: VK Auth -->
+  <div class="modal-overlay" id="authModal" onclick="closeModalOnBackdrop(event, 'authModal')">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-key" style="margin-right:8px;color:#f59e0b"></i> Авторизация VK ID</h3>
+        <button class="modal-close" onclick="closeModal('authModal')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <!-- Connected Status Banner -->
+      <div id="authStatusBox" style="display:none;background:rgba(46,213,115,0.12);border:1px solid rgba(46,213,115,0.4);border-radius:12px;padding:14px;margin-bottom:16px">
+        <div style="display:flex;align-items:center;gap:12px">
+          <div id="authStatusAvatar" style="width:42px;height:42px;border-radius:50%;background:rgba(46,213,115,0.2);display:flex;align-items:center;justify-content:center;font-size:18px;color:#2ed573;overflow:hidden;flex-shrink:0">
+            <i class="fa-brands fa-vk"></i>
+          </div>
+          <div style="flex:1;min-width:0">
+            <div id="authStatusName" style="font-weight:600;font-size:14px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">VK ID Подключен</div>
+            <div style="font-size:12px;color:#2ed573;display:flex;align-items:center;gap:6px">
+              <span style="width:7px;height:7px;border-radius:50%;background:#2ed573;display:inline-block"></span>
+              <span id="authStatusDetail">Аккаунт сохранен и активен</span>
+            </div>
+          </div>
+          <button class="btn-ghost" style="padding:6px 10px;font-size:11px;color:#ff4757;border-color:rgba(255,71,87,0.3)" onclick="disconnectVk()" title="Сбросить токен">
+            <i class="fa-solid fa-power-off"></i> Выйти
+          </button>
+        </div>
+      </div>
+
+      <div style="background:linear-gradient(135deg,rgba(39,135,245,0.18),rgba(104,81,255,0.14));border:1px solid rgba(39,135,245,0.35);border-radius:12px;padding:16px;margin-bottom:18px">
+        <h4 style="font-size:14px;margin-bottom:6px"><i class="fa-solid fa-bolt" style="color:#f59e0b;margin-right:6px"></i> Автоматический вход (VK Музыка + VK ID)</h4>
+        <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px;line-height:1.4">
+          Нажмите кнопку ниже — откроется официальное окно входа VK (сервис Маруся от VK с доступом к аудиозаписям). Войдите и нажмите «Разрешить». Плеер сам перехватит токен и сразу загрузит ваши треки в медиатеку!
+        </p>
+        <button class="btn-primary" style="width:100%;justify-content:center;padding:12px" onclick="ipcSend('open_vk_login'); closeModal('authModal')">
+          <i class="fa-brands fa-vk" style="margin-right:8px;font-size:16px"></i>
+          Войти через VK ID (с доступом к музыке)
+        </button>
+      </div>
+
+      <div style="text-align:center;color:var(--text-muted);font-size:11px;margin:14px 0;">ИЛИ ВСТАВЬТЕ ССЫЛКУ / ТОКЕН ВРУЧНУЮ</div>
+
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px">
+          <label class="form-label" style="margin:0">VK Access Token или ссылка</label>
+          <div style="display:flex;gap:8px">
+            <a href="#" style="font-size:11px;color:var(--accent);text-decoration:none" onclick="ipcSend('open_url', { url: 'https://oauth.vk.com/authorize?client_id=6463690&scope=1073737727&redirect_uri=https://oauth.vk.com/blank.html&response_type=token' }); return false;" title="Токен Маруся (Музыка)">
+              <i class="fa-solid fa-arrow-up-right-from-square"></i> Маруся (Музыка)
+            </a>
+            <a href="#" style="font-size:11px;color:var(--accent);text-decoration:none" onclick="ipcSend('open_url', { url: 'https://oauth.vk.com/authorize?client_id=2685278&scope=1073737727&redirect_uri=https://oauth.vk.com/blank.html&response_type=token' }); return false;" title="Токен Kate Mobile">
+              <i class="fa-solid fa-arrow-up-right-from-square"></i> Kate Mobile
+            </a>
+            <a href="#" style="font-size:11px;color:var(--accent);text-decoration:none" onclick="ipcSend('open_url', { url: 'https://vkhost.github.io/' }); return false;" title="Сервис VKHost">
+              <i class="fa-solid fa-arrow-up-right-from-square"></i> VKHost
+            </a>
+          </div>
+        </div>
+        <input type="text" class="form-input" id="vkTokenInput" placeholder="vk1.a.xxxx... или ссылка с access_token=..." style="font-family:monospace;font-size:12px">
+        <p class="form-help">Сюда можно вставить токен из Маруси, Kate Mobile или VKHost целиком (с разрешением на аудиозаписи).</p>
+      </div>
+
+      <div style="display:flex;gap:10px">
+        <button class="btn-ghost" style="flex:1;justify-content:center;padding:12px" onclick="pasteFromClipboard()">
+          <i class="fa-solid fa-paste" style="margin-right:6px"></i>
+          Вставить из буфера
+        </button>
+        <button class="btn-primary" id="btnSaveVkToken" style="flex:2;justify-content:center;padding:12px" onclick="saveVkToken()">
+          <i class="fa-solid fa-check" style="margin-right:6px"></i>
+          Сохранить токен
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add Custom Track -->
+  <div class="modal-overlay" id="addTrackModal" onclick="closeModalOnBackdrop(event, 'addTrackModal')">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-circle-plus" style="margin-right:8px;color:var(--accent)"></i> Добавить трек</h3>
+        <button class="modal-close" onclick="closeModal('addTrackModal')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Название трека</label>
+        <input type="text" class="form-input" id="customTrackTitle" placeholder="Например: Nightcall">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Исполнитель</label>
+        <input type="text" class="form-input" id="customTrackArtist" placeholder="Например: Kavinsky">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Прямая ссылка на аудио (MP3 / AAC / M3U8) или выберите файл</label>
+        <input type="text" class="form-input" id="customTrackUrl" placeholder="https://example.com/track.mp3">
+      </div>
+      <div style="display:flex;gap:10px;margin-top:8px">
+        <button class="btn-ghost" style="flex:1;justify-content:center;padding:11px" onclick="closeModal('addTrackModal'); switchTab('local'); document.getElementById('fileInput').click()">
+          <i class="fa-solid fa-folder-open" style="margin-right:6px"></i> Выбрать с ПК
+        </button>
+        <button class="btn-primary" style="flex:1.4;justify-content:center;padding:11px" onclick="addCustomTrack()">
+          <i class="fa-solid fa-plus" style="margin-right:6px"></i> Добавить в медиатеку
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden HTML5 Audio Element (CORS enabled via same-origin local proxy for 10-band EQ) -->
+  <audio id="audioElement" preload="metadata" crossorigin="anonymous"></audio>
+
+  <!-- Auto-Update Floating Banner -->
+  <div id="updateBanner" class="update-banner" style="display:none">
+    <div class="update-banner-icon"><i class="fa-solid fa-cloud-arrow-down"></i></div>
+    <div class="update-banner-text">
+      <div class="update-banner-title" id="updateBannerTitle">Доступно обновление Mex Player</div>
+      <div class="update-banner-sub" id="updateBannerSub">Новая версия готова к установке с GitHub</div>
+    </div>
+    <button class="btn-primary update-banner-btn" id="btnBannerInstall" onclick="installAppUpdate()">Обновить</button>
+    <button class="update-banner-close" onclick="dismissUpdateBanner()" title="Позже"><i class="fa-solid fa-xmark"></i></button>
+  </div>
+
+  <!-- Non-blocking MP3 Download Status -->
+  <div id="downloadStatusPill" class="dl-status-pill" role="status" aria-live="polite" aria-atomic="true" aria-hidden="true">
+    <div class="dl-pill-icon" id="dlPillIcon"><i class="fa-solid fa-download"></i></div>
+    <div class="dl-pill-body">
+      <div class="dl-pill-heading">
+        <div class="dl-pill-title" id="dlPillTitle">Скачивание MP3</div>
+        <span class="dl-pill-percent" id="dlPillPercent"></span>
+      </div>
+      <div class="dl-pill-sub" id="dlPillSub">Подготовка файла</div>
+      <div class="dl-pill-progress" id="dlPillProgress" role="progressbar" aria-label="Прогресс скачивания MP3" aria-valuemin="0" aria-valuemax="100">
+        <div class="dl-pill-progress-fill" id="dlPillProgressFill"></div>
+      </div>
+    </div>
+    <button type="button" class="btn-ghost dl-pill-folder pc-only" id="dlPillOpenDir" style="display:none" onclick="openDownloadsFolder()" title="Открыть папку с MP3" aria-label="Открыть папку со скачанными треками">
+      <i class="fa-solid fa-folder-open"></i> Папка
+    </button>
+    <button type="button" class="dl-pill-close" onclick="hideDownloadPill()" title="Скрыть уведомление" aria-label="Скрыть уведомление о скачивании">
+      <i class="fa-solid fa-xmark"></i>
+    </button>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="app.js?v=0.0.1"></script>
+</body>
+</html>

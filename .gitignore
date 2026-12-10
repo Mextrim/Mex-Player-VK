@@ -8,3 +8,5 @@ current_track.txt
 *.jks
 !android/signing/mexplayer-release.jks
 *.log
+android-rust/
+android-rewrite/

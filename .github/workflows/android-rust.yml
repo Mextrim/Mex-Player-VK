@@ -1,0 +1,67 @@
+name: Android Rust APK
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "rust-android/**"
+      - ".github/workflows/android-rust.yml"
+      - "android/signing/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust Android targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi
+
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android 17 build packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.16248370"
+
+      - name: Configure NDK environment
+        run: |
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.16248370" >> "$GITHUB_ENV"
+
+      - name: Install cargo-mobile2
+        run: cargo install --git https://github.com/tauri-apps/cargo-mobile2 --locked
+
+      - name: Build universal APK for ARM phones
+        working-directory: rust-android
+        run: bash build-android.sh
+
+      - name: Sign and verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="rust-android/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk"
+          aligned="${RUNNER_TEMP}/mexplayer-aligned.apk"
+          out="${RUNNER_TEMP}/MexPlayer-Android-v0.0.1.apk"
+          build_tools="${ANDROID_HOME}/build-tools/37.0.0"
+          store="android/signing/mexplayer-release.jks"
+          props="android/signing/keystore.properties"
+          store_password="$(sed -n 's/^storePassword=//p' "$props" | head -n1)"
+          alias="$(sed -n 's/^keyAlias=//p' "$props" | head -n1)"
+          key_password="$(sed -n 's/^keyPassword=//p' "$props" | head -n1)"
+          "${build_tools}/zipalign" -f -p 4 "$apk" "$aligned"
+          "${build_tools}/apksigner" sign --ks "$store" --ks-key-alias "$alias" \
+            --ks-pass "pass:${store_password}" --key-pass "pass:${key_password}" \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$out" "$aligned"
+          "${build_tools}/apksigner" verify --verbose "$out"
+          sha256sum "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MexPlayer-Android-v0.0.1
+          path: ${{ runner.temp }}/MexPlayer-Android-v0.0.1.apk
+          if-no-files-found: error
+          retention-days: 30
