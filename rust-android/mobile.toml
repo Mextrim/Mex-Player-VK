@@ -5,4 +5,4 @@ identifier = "com.mexplayer.android"
 template-pack = "wry"
 
 [android]
-min-sdk-version = 24
+min-sdk-version = 21
