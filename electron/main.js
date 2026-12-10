@@ -58,9 +58,12 @@ function checkCoreServerHealth() {
       res.on('end', () => {
         try {
           const parsed = JSON.parse(data);
+          const requiredFeatures = ['vk_search', 'audio_proxy', 'mp3_download'];
+          const healthy = !!(parsed && parsed.ok && Array.isArray(parsed.features)
+            && requiredFeatures.every(feature => parsed.features.includes(feature)));
           resolve({
             up: res.statusCode === 200,
-            healthy: !!(parsed && parsed.ok && Array.isArray(parsed.features) && parsed.features.includes('vk_search')),
+            healthy,
           });
         } catch (_) {
           resolve({ up: res.statusCode === 200, healthy: false });

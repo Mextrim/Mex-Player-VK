@@ -43,7 +43,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37456;
-    public static final String APP_VERSION = "1.9.5";
+    public static final String APP_VERSION = "1.9.6";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
@@ -205,7 +205,7 @@ public class LocalServer {
             }
 
             if (path.equals("/api/health")) {
-                sendJson(out, "{\"ok\":true,\"version\":2,\"features\":[\"vk_search\",\"vk_charts\",\"vk_add\",\"local_music\"]}");
+                sendJson(out, "{\"ok\":true,\"version\":3,\"features\":[\"vk_search\",\"vk_charts\",\"vk_add\",\"local_music\",\"audio_proxy\",\"mp3_download\"]}");
                 return;
             }
             if (path.equals("/api/current")) {
@@ -817,7 +817,7 @@ public class LocalServer {
         }
     }
 
-    private String handleDownloadMp3(String body) {
+    private synchronized String handleDownloadMp3(String body) {
         JSONObject res = new JSONObject();
         File tmp = null;
         try {
@@ -846,7 +846,7 @@ public class LocalServer {
                     res.put("error", "Трек доступен только в HLS-потоке (.m3u8)");
                     return res.toString();
                 }
-                tmp = new File(context.getCacheDir(), "dl_" + System.currentTimeMillis() + ".mp3");
+                tmp = new File(context.getCacheDir(), "dl_" + System.currentTimeMillis() + "_" + System.nanoTime() + ".mp3");
                 long sz = downloadUrlToFile(url, tmp);
                 if (sz < 4096) {
                     res.put("ok", false);

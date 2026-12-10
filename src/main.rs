@@ -516,7 +516,14 @@ fn sanitize_mp3_filename(artist: &str, title: &str) -> String {
     cleaned
 }
 
+static MP3_DOWNLOAD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static MP3_DOWNLOAD_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 fn download_mp3_track(url: &str, artist: &str, title: &str, app_dir: &Path) -> serde_json::Value {
+    let _download_guard = match MP3_DOWNLOAD_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
     let u = url.trim();
     if !u.starts_with("https://") && !u.starts_with("http://") {
         return serde_json::json!({ "ok": false, "error": "Нет прямой ссылки для скачивания MP3" });
@@ -527,15 +534,22 @@ fn download_mp3_track(url: &str, artist: &str, title: &str, app_dir: &Path) -> s
     let dir = mp3_downloads_dir(app_dir);
     let filename = sanitize_mp3_filename(artist, title);
     let target = dir.join(&filename);
-    let part = dir.join(format!("{}.part", filename));
+    let request_id = MP3_DOWNLOAD_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = dir.join(format!("{}.{}.{}.part", filename, std::process::id(), request_id));
 
     let status = hidden_command("curl.exe")
         .args([
             "-sS",
             "-L",
             "-f",
+            "--connect-timeout",
+            "12",
             "--max-time",
-            "120",
+            "180",
+            "--retry",
+            "1",
+            "--retry-delay",
+            "1",
             "-A",
             "Marusia/1.76.1 (Android 14; ru)",
             "-o",
@@ -582,7 +596,14 @@ fn download_mp3_track(url: &str, artist: &str, title: &str, app_dir: &Path) -> s
         }
         Ok(st) => {
             let _ = fs::remove_file(&part);
-            serde_json::json!({ "ok": false, "error": format!("Ошибка загрузки (код {})", st.code().unwrap_or(-1)) })
+            let code = st.code().unwrap_or(-1);
+            let error = match code {
+                22 => "Ссылка VK устарела или недоступна. Обновите список треков.".to_string(),
+                28 => "Истекло время ожидания. Проверьте сеть и повторите.".to_string(),
+                6 | 7 | 35 => "Не удалось подключиться к серверу VK. Проверьте сеть.".to_string(),
+                _ => format!("Ошибка загрузки (код {})", code),
+            };
+            serde_json::json!({ "ok": false, "error": error })
         }
         Err(e) => {
             let _ = fs::remove_file(&part);
@@ -1056,7 +1077,7 @@ fn start_obs_server(deps: ObsServerDeps) {
                         send_http_response(
                             &mut stream,
                             "application/json; charset=utf-8",
-                            br#"{"ok":true,"version":2,"features":["vk_search","vk_charts","vk_add"]}"#,
+                            br#"{"ok":true,"version":3,"features":["vk_search","vk_charts","vk_add","audio_proxy","mp3_download"]}"#,
                         );
                     } else if path.starts_with("/api/current") {
                         let track_json = {

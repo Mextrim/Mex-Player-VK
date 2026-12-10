@@ -1243,6 +1243,11 @@ function playTrack(track, playlist = null) {
 
   currentTrack = track;
   radioErrorRetries = 0;
+  audioErrorRetries = 0;
+  if (audioRecoveryTimer) {
+    clearTimeout(audioRecoveryTimer);
+    audioRecoveryTimer = null;
+  }
   if (audioCtx && audioCtx.state === 'suspended') {
     audioCtx.resume().catch(() => {});
   }
@@ -1457,6 +1462,8 @@ function togglePlay() {
 }
 
 let consecutiveErrorSkips = 0;
+let audioErrorRetries = 0;
+let audioRecoveryTimer = null;
 
 function isTrackPlayable(track) {
   if (!track) return false;
@@ -1819,6 +1826,7 @@ audio.addEventListener('play', () => {
 
 audio.addEventListener('playing', () => {
   ipcSend('log', { log: `[Audio Event] 'playing' - AUDIO IS STREAMING AUDIBLY (vol: ${audio.volume}, muted: ${audio.muted})` });
+  audioErrorRetries = 0;
   isPlaying = true;
   updatePlayerUI();
   syncTrackState(true);
@@ -1843,14 +1851,17 @@ audio.addEventListener('canplay', () => {
 let radioErrorRetries = 0;
 audio.addEventListener('error', () => {
   if (!audio.getAttribute('src')) return;
+  const failedTrack = currentTrack;
   const code = audio.error ? audio.error.code : 0;
   const msg = audio.error ? audio.error.message : 'Unknown';
+  const isRadio = !!(failedTrack && (failedTrack.isRadio || !failedTrack.duration));
   ipcSend('log', { log: `[Audio Event] 'error': Code ${code} (${msg}), src="${audio.src}"` });
-  if (currentTrack && (currentTrack.isRadio || !currentTrack.duration) && isPlaying && radioErrorRetries < 1) {
+
+  if (failedTrack && isRadio && isPlaying && radioErrorRetries < 1) {
     radioErrorRetries++;
-    const retrySrc = currentTrack.src;
+    const retrySrc = failedTrack.src;
     setTimeout(() => {
-      if (currentTrack && currentTrack.src === retrySrc && isPlaying) {
+      if (currentTrack === failedTrack && isPlaying) {
         audio.src = retrySrc;
         audio.load();
         audio.play().catch(() => {});
@@ -1858,18 +1869,55 @@ audio.addEventListener('error', () => {
     }, 400);
     return;
   }
-  if (currentTrack && !currentTrack.isRadio && currentPlaylist.length > 1 && consecutiveErrorSkips < 3) {
+
+  // A download can briefly contend with the audio proxy. Recover the same track first;
+  // never turn a transient download/network error into an unexpected track skip.
+  const retryLimit = activeDownloadJob ? 2 : 1;
+  if (failedTrack && !isRadio && isPlaying && audioErrorRetries < retryLimit) {
+    audioErrorRetries++;
+    const retrySrc = audio.src;
+    const resumeAt = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    if (audioRecoveryTimer) clearTimeout(audioRecoveryTimer);
+    audioRecoveryTimer = setTimeout(() => {
+      audioRecoveryTimer = null;
+      if (currentTrack !== failedTrack || !isPlaying) return;
+      const restorePosition = () => {
+        if (currentTrack !== failedTrack || resumeAt < 1) return;
+        try { audio.currentTime = resumeAt; } catch (_) {}
+      };
+      audio.addEventListener('loadedmetadata', restorePosition, { once: true });
+      audio.src = retrySrc;
+      audio.load();
+      audio.play().catch(() => {});
+    }, activeDownloadJob ? 900 : 450);
+    if (audioErrorRetries === 1) {
+      showToast('Связь прервалась — восстанавливаем текущий трек', 'fa-solid fa-rotate');
+    }
+    return;
+  }
+
+  if (failedTrack && !isRadio && activeDownloadJob) {
+    isPlaying = false;
+    updatePlayerUI();
+    syncTrackState(false);
+    showToast('Поток прерван. Нажмите «Играть», чтобы продолжить текущий трек.', 'fa-solid fa-triangle-exclamation');
+    return;
+  }
+
+  if (failedTrack && !isRadio && currentPlaylist.length > 1 && consecutiveErrorSkips < 3) {
     consecutiveErrorSkips++;
-    showToast(`Трек недоступен, включаем следующий...`, 'fa-solid fa-forward-step');
-    setTimeout(() => nextTrack(), 350);
+    showToast('Трек недоступен, включаем следующий…', 'fa-solid fa-forward-step');
+    setTimeout(() => {
+      if (currentTrack === failedTrack) nextTrack();
+    }, 350);
     return;
   }
   consecutiveErrorSkips = 0;
   isPlaying = false;
   updatePlayerUI();
   syncTrackState(false);
-  if (currentTrack) {
-    showToast(`Ошибка потока (${code || 'сеть'}): ${currentTrack.title}`, 'fa-solid fa-triangle-exclamation');
+  if (failedTrack) {
+    showToast(`Ошибка потока (${code || 'сеть'}): ${failedTrack.title}`, 'fa-solid fa-triangle-exclamation');
   }
 });
 
@@ -1952,6 +2000,7 @@ audio.addEventListener('ended', () => {
 
 // Update UI
 function updatePlayerUI() {
+  syncCurrentDownloadButtons();
   const playerBarEl = document.querySelector('.player-bar');
   if (currentTrack) {
     const radioMode = isCurrentTrackRadio();
@@ -2463,7 +2512,7 @@ function renderTrackList(tracks, targetElementId) {
           <i class="${isFavNow ? 'fa-solid' : 'fa-regular'} fa-heart"></i>
         </button>
         ${(!track.isRadio && track.src && !String(track.id || '').startsWith('local-')) ? `
-          <button class="track-act-btn btn-dl" title="Скачать MP3">
+          <button class="track-act-btn btn-dl" data-download-key="${getTrackCacheKey(track)}" title="Скачать MP3" aria-label="Скачать ${escapeHtml(track.artist)} — ${escapeHtml(track.title)} в MP3">
             <i class="fa-solid fa-download"></i>
           </button>` : ''}
       </div>
@@ -3664,36 +3713,57 @@ function openDownloadsFolder() {
 }
 
 let dlPillHideTimer = null;
+let dlPillJobId = 0;
+const dlPillDismissedJobs = new Set();
+const downloadJobs = new Map();
+const downloadQueue = [];
+const downloadButtonTimers = new WeakMap();
+let activeDownloadJob = null;
+let downloadJobSequence = 0;
 
-function showDownloadPill(state, title, subtitle, showFolderBtn = false) {
+function showDownloadPill(state, title, subtitle, showFolderBtn = false, progress = null, jobId = 0) {
   const pill = document.getElementById('downloadStatusPill');
+  if (!pill || (jobId && dlPillDismissedJobs.has(jobId))) return;
+
   const iconEl = document.getElementById('dlPillIcon');
   const titleEl = document.getElementById('dlPillTitle');
   const subEl = document.getElementById('dlPillSub');
   const dirBtn = document.getElementById('dlPillOpenDir');
-  if (!pill) return;
+  const percentEl = document.getElementById('dlPillPercent');
+  const progressEl = document.getElementById('dlPillProgress');
+  const hasProgress = Number.isFinite(progress) && state === 'loading';
 
   if (dlPillHideTimer) {
     clearTimeout(dlPillHideTimer);
     dlPillHideTimer = null;
   }
 
-  pill.classList.remove('state-loading', 'state-done', 'state-error');
+  dlPillJobId = jobId || 0;
+  pill.classList.remove('state-loading', 'state-done', 'state-error', 'has-progress');
   pill.classList.add('visible', `state-${state}`);
+  if (hasProgress) pill.classList.add('has-progress');
+  pill.setAttribute('aria-hidden', 'false');
+  pill.style.setProperty('--download-progress', hasProgress ? `${Math.max(0, Math.min(100, progress))}%` : '0%');
+
   if (iconEl) {
-    if (state === 'loading') iconEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
-    else if (state === 'done') iconEl.innerHTML = '<i class="fa-solid fa-circle-check"></i>';
+    if (state === 'loading') iconEl.innerHTML = '<i class="fa-solid fa-download"></i>';
+    else if (state === 'done') iconEl.innerHTML = '<i class="fa-solid fa-check"></i>';
     else iconEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i>';
   }
   if (titleEl) titleEl.textContent = title || 'Скачивание MP3';
   if (subEl) subEl.textContent = subtitle || '';
+  if (percentEl) percentEl.textContent = hasProgress ? `${Math.round(progress)}%` : '';
+  if (progressEl) {
+    if (Number.isFinite(progress)) progressEl.setAttribute('aria-valuenow', String(Math.round(progress)));
+    else progressEl.removeAttribute('aria-valuenow');
+  }
   if (dirBtn) {
     const isPc = !(window.MexAndroid || document.body.classList.contains('android-app'));
     dirBtn.style.display = (isPc && showFolderBtn) ? 'inline-flex' : 'none';
   }
 
   if (state === 'done' || state === 'error') {
-    dlPillHideTimer = setTimeout(() => hideDownloadPill(), state === 'done' ? 6000 : 4500);
+    dlPillHideTimer = setTimeout(() => hideDownloadPill(), state === 'done' ? 6000 : 5500);
   }
 }
 
@@ -3703,71 +3773,211 @@ function hideDownloadPill() {
     clearTimeout(dlPillHideTimer);
     dlPillHideTimer = null;
   }
-  if (pill) pill.classList.remove('visible');
+  if (dlPillJobId) dlPillDismissedJobs.add(dlPillJobId);
+  if (pill) {
+    pill.classList.remove('visible');
+    pill.setAttribute('aria-hidden', 'true');
+  }
 }
 
-// Download Track as real MP3 (PC -> Music\Mex Player, Android -> Download/Mex Player)
-async function downloadTrack(e, track, btnEl) {
-  if (e) e.stopPropagation();
-  if (!track || track.isRadio) {
-    showToast('Радиопоток нельзя скачать как MP3', 'fa-solid fa-triangle-exclamation');
+function getDownloadJobButtons(job) {
+  const buttons = new Set([...job.buttons].filter(btn => {
+    if (!btn) return false;
+    const isSharedPlayerButton = btn.id === 'btnDownloadCurrent' || btn.id === 'btnNpDownload';
+    return !isSharedPlayerButton || (currentTrack && getTrackCacheKey(currentTrack) === job.key);
+  }));
+  document.querySelectorAll('.btn-dl[data-download-key]').forEach(btn => {
+    if (btn.dataset.downloadKey === job.key) buttons.add(btn);
+  });
+  if (currentTrack && getTrackCacheKey(currentTrack) === job.key) {
+    const playerBtn = document.getElementById('btnDownloadCurrent');
+    const nowPlayingBtn = document.getElementById('btnNpDownload');
+    if (playerBtn) buttons.add(playerBtn);
+    if (nowPlayingBtn) buttons.add(nowPlayingBtn);
+  }
+  job.buttons = buttons;
+  return buttons;
+}
+
+function setDownloadButtonState(btn, state, job) {
+  if (!btn) return;
+  const previousTimer = downloadButtonTimers.get(btn);
+  if (previousTimer) clearTimeout(previousTimer);
+  downloadButtonTimers.delete(btn);
+
+  const icon = btn.querySelector('i');
+  btn.dataset.downloadJobId = String(job.id);
+  btn.classList.toggle('is-downloading', state === 'loading' || state === 'queued');
+  btn.classList.toggle('downloaded', state === 'done');
+  btn.disabled = state === 'loading' || state === 'queued';
+  btn.setAttribute('aria-busy', btn.disabled ? 'true' : 'false');
+
+  if (state === 'loading') {
+    if (icon) icon.className = 'fa-solid fa-spinner fa-spin';
+    btn.title = 'Скачивание MP3…';
+  } else if (state === 'queued') {
+    if (icon) icon.className = 'fa-solid fa-clock';
+    btn.title = 'В очереди на скачивание';
+  } else if (state === 'done') {
+    if (icon) icon.className = 'fa-solid fa-check';
+    btn.title = 'MP3 скачан';
+  } else {
+    if (icon) icon.className = state === 'error' ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-download';
+    btn.title = state === 'error' ? 'Ошибка скачивания. Попробовать снова' : 'Скачать MP3';
+  }
+
+  if (state === 'done' || state === 'error') {
+    const timer = setTimeout(() => {
+      if (btn.dataset.downloadJobId !== String(job.id)) return;
+      btn.disabled = false;
+      btn.classList.remove('is-downloading', 'downloaded');
+      btn.setAttribute('aria-busy', 'false');
+      const currentIcon = btn.querySelector('i');
+      if (currentIcon) currentIcon.className = 'fa-solid fa-download';
+      btn.title = 'Скачать MP3';
+      downloadButtonTimers.delete(btn);
+    }, state === 'done' ? 2600 : 3400);
+    downloadButtonTimers.set(btn, timer);
+  }
+}
+
+function syncCurrentDownloadButtons() {
+  const playerBtn = document.getElementById('btnDownloadCurrent');
+  const nowPlayingBtn = document.getElementById('btnNpDownload');
+  const buttons = [playerBtn, nowPlayingBtn];
+  const job = currentTrack ? downloadJobs.get(getTrackCacheKey(currentTrack)) : null;
+  buttons.forEach(btn => {
+    if (!btn) return;
+    if (job) {
+      job.buttons.add(btn);
+      setDownloadButtonState(btn, job === activeDownloadJob ? 'loading' : 'queued', job);
+    } else {
+      setDownloadButtonState(btn, 'idle', { id: 0 });
+    }
+  });
+}
+
+function updateDownloadJobButtons(job, state) {
+  getDownloadJobButtons(job).forEach(btn => setDownloadButtonState(btn, state, job));
+}
+
+function getDownloadTrackLabel(track) {
+  return `${track.artist || 'Неизвестный исполнитель'} — ${track.title || 'Трек'}`;
+}
+
+function showDownloadJobStatus(job) {
+  const label = getDownloadTrackLabel(job.track);
+  if (job === activeDownloadJob) {
+    showDownloadPill('loading', 'Скачивание MP3', label, false, null, job.id);
     return;
   }
-  const key = getTrackCacheKey(track);
-  const srcUrl = track.src || '';
-  if (!srcUrl && !isTrackCached(track)) {
-    showToast('Ссылка на MP3 недоступна для этого трека', 'fa-solid fa-triangle-exclamation');
-    return;
+  const position = Math.max(1, downloadQueue.indexOf(job) + 1);
+  showDownloadPill('loading', `В очереди на скачивание · ${position}`, label, false, null, job.id);
+}
+
+function getDownloadErrorMessage(err) {
+  const message = String((err && err.message) || '').trim();
+  if (/HTTP 403|HTTP 410/i.test(message)) return 'Ссылка VK устарела. Обновите список треков и повторите.';
+  if (/HTTP 404/i.test(message)) return 'Трек не найден. Обновите список VK и повторите.';
+  if (message && !/^(failed to fetch|networkerror|load failed|fetch failed|unexpected end of json input)/i.test(message)) {
+    return message;
   }
-  const trackLabel = `${track.artist || 'Неизвестный'} — ${track.title || 'Трек'}`;
-  if (btnEl) {
-    btnEl.disabled = true;
-    btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
-  }
-  showDownloadPill('loading', 'Скачивание MP3...', trackLabel, false);
+  return 'Локальный сервер загрузки не отвечает. Перезапустите Mex Player.';
+}
+
+async function processDownloadQueue() {
+  if (activeDownloadJob || downloadQueue.length === 0) return;
+  const job = downloadQueue.shift();
+  if (!job || !downloadJobs.has(job.key)) return processDownloadQueue();
+
+  activeDownloadJob = job;
+  updateDownloadJobButtons(job, 'loading');
+  showDownloadJobStatus(job);
+
   try {
     const resp = await fetch('http://127.0.0.1:37456/api/download_mp3', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        url: srcUrl,
-        title: track.title || '',
-        artist: track.artist || '',
-        key
+        url: job.srcUrl,
+        title: job.track.title || '',
+        artist: job.track.artist || '',
+        key: job.key
       })
     });
-    const data = await resp.json();
-    if (data && data.ok) {
-      const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
-      const where = isAndroid ? 'Download / Mex Player' : 'Музыка \\ Mex Player';
-      const sz = data.size ? ` (${formatBytesMb(data.size)})` : '';
-      showDownloadPill('done', `MP3 сохранён${sz}`, `${data.filename} • ${where}`, !isAndroid);
-      if (btnEl) {
-        btnEl.innerHTML = '<i class="fa-solid fa-check"></i>';
-        btnEl.classList.add('downloaded');
-        setTimeout(() => {
-          btnEl.innerHTML = '<i class="fa-solid fa-download"></i>';
-          btnEl.classList.remove('downloaded');
-        }, 2500);
-      }
-    } else {
-      const errMsg = (data && data.error) || 'не удалось сохранить MP3';
-      showDownloadPill('error', 'Ошибка скачивания MP3', errMsg, false);
-      if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-download"></i>';
-    }
+    const rawBody = await resp.text();
+    let data = null;
+    try { data = rawBody ? JSON.parse(rawBody) : null; } catch (_) {}
+    if (!resp.ok) throw new Error((data && data.error) || `HTTP ${resp.status}`);
+    if (!data || !data.ok) throw new Error((data && data.error) || 'Сервер не смог сохранить MP3. Обновите трек и повторите.');
+
+    const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
+    const where = isAndroid ? 'Download / Mex Player' : 'Музыка / Mex Player';
+    const size = data.size ? ` · ${formatBytesMb(data.size)}` : '';
+    updateDownloadJobButtons(job, 'done');
+    showDownloadPill('done', `MP3 сохранён${size}`, `${data.filename || getDownloadTrackLabel(job.track)} · ${where}`, !isAndroid, 100, job.id);
+    job.resolve({ ok: true, data });
   } catch (err) {
-    showDownloadPill('error', 'Ошибка скачивания MP3', 'Проверьте подключение к сети', false);
-    if (btnEl) btnEl.innerHTML = '<i class="fa-solid fa-download"></i>';
+    const message = getDownloadErrorMessage(err);
+    updateDownloadJobButtons(job, 'error');
+    showDownloadPill('error', 'Не удалось скачать MP3', message, false, null, job.id);
+    job.resolve({ ok: false, error: message });
   } finally {
-    if (btnEl) btnEl.disabled = false;
+    downloadJobs.delete(job.key);
+    if (activeDownloadJob === job) activeDownloadJob = null;
+    processDownloadQueue();
   }
 }
 
-function downloadCurrentTrack() {
-  if (currentTrack) {
-    const btn = document.getElementById('btnDownloadCurrent');
-    downloadTrack(null, currentTrack, btn);
+// Downloads are queued so saving an MP3 never starts duplicate writers or competes aggressively with playback.
+function downloadTrack(e, track, btnEl) {
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
   }
+  if (!track || track.isRadio) {
+    showToast('Радиопоток нельзя скачать как MP3', 'fa-solid fa-triangle-exclamation');
+    return Promise.resolve({ ok: false, error: 'radio' });
+  }
+
+  const key = getTrackCacheKey(track);
+  const existingJob = downloadJobs.get(key);
+  if (existingJob) {
+    if (btnEl) existingJob.buttons.add(btnEl);
+    updateDownloadJobButtons(existingJob, existingJob === activeDownloadJob ? 'loading' : 'queued');
+    showDownloadJobStatus(existingJob);
+    return existingJob.promise;
+  }
+
+  const srcUrl = getEffectiveTrackSrc(track) || track.src || '';
+  if (!srcUrl && !isTrackCached(track)) {
+    showToast('Ссылка на MP3 недоступна. Обновите список треков VK.', 'fa-solid fa-triangle-exclamation');
+    return Promise.resolve({ ok: false, error: 'missing_url' });
+  }
+
+  let resolveJob;
+  const job = {
+    id: ++downloadJobSequence,
+    key,
+    track,
+    srcUrl,
+    buttons: new Set(btnEl ? [btnEl] : []),
+    promise: null,
+    resolve: null
+  };
+  job.promise = new Promise(resolve => { resolveJob = resolve; });
+  job.resolve = resolveJob;
+  downloadJobs.set(key, job);
+  downloadQueue.push(job);
+  updateDownloadJobButtons(job, activeDownloadJob ? 'queued' : 'loading');
+  if (activeDownloadJob) showDownloadJobStatus(job);
+  processDownloadQueue();
+  return job.promise;
+}
+
+function downloadCurrentTrack() {
+  if (!currentTrack) return Promise.resolve({ ok: false, error: 'no_track' });
+  return downloadTrack(null, currentTrack, document.getElementById('btnDownloadCurrent'));
 }
 
 // Local Music Scan via local HTTP / IPC

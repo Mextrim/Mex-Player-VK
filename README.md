@@ -8,14 +8,14 @@
 VK Музыка • Офлайн-кэш на Android • Скачивание MP3 • 60+ радиостанций • 8 полных тем • 10-полосный эквалайзер • Виджеты OBS • Discord Rich Presence • Автообновление
 
 [![Release](https://img.shields.io/github/v/release/Mextrim/Mex-Player-VK?style=for-the-badge&color=2787F5&label=Релиз)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
-[![Windows](https://img.shields.io/badge/Windows-VKPlayer.exe%20(3.5%20MB)-00D4FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-VKPlayer.exe%20(3.7%20MB)-00D4FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
 [![Android](https://img.shields.io/badge/Android-MexPlayer.apk%20(1.5%20MB)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
 [![Android Auto](https://img.shields.io/badge/Android%20Auto-Поддерживается-7C3AED?style=for-the-badge&logo=androidauto&logoColor=white)](#-android--android-auto)
 
 <br/>
 
 [⬇️ Скачать для Windows (EXE)](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/VKPlayer.exe) &nbsp;•&nbsp;
-[📱 Скачать для Android (APK)](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer.apk) &nbsp;•&nbsp;
+[📱 Скачать для Android (APK v1.9.5)](https://github.com/Mextrim/Mex-Player-VK/releases/download/v1.9.5/MexPlayer.apk) &nbsp;•&nbsp;
 [📦 Все релизы](https://github.com/Mextrim/Mex-Player-VK/releases)
 
 </div>
@@ -74,7 +74,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 
 ## 💻 Версия для Windows (ПК)
 
-- **Один автономный файл `VKPlayer.exe` (~3.5 МБ)** — не требует установки, распаковки или лишних папок. Просто скачайте и запустите.
+- **Один автономный файл `VKPlayer.exe` (~3.7 МБ)** — не требует установки, распаковки или лишних папок. Просто скачайте и запустите.
 - **Мгновенный старт** — все ресурсы, шрифты, иконки и логотипы радиостанций встроены внутрь и загружаются из памяти.
 - **Чарты, медиатека VK и скачивание MP3** — Россия Топ-100, СНГ Топ-100, Новинки VK, Популярное, живой поиск, добавление треков к себе на страницу и прямое скачивание MP3 в папку `Музыка\Mex Player\`.
 - **60+ FM и онлайн-радиостанций** — Европа Плюс, Радио Рекорд (все тематические каналы), DFM, Новое Радио, Наше Радио, MAXIMUM, Chillhop, Супердискотека 90-х и др. с индивидуальным выбором качества для каждой станции.
