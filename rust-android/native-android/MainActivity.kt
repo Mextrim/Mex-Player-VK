@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.AudioManager
 import android.media.audiofx.Equalizer
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -36,6 +37,7 @@ import androidx.activity.enableEdgeToEdge
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.net.URL
 import java.net.HttpURLConnection
 import java.util.concurrent.Executors
@@ -207,17 +209,22 @@ class MainActivity : WryActivity() {
     private fun downloadLocalCopy(url: String, name: String) {
         try {
             val resolver = contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg")
-                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-            }
-            val uri = if (Build.VERSION.SDK_INT >= 29) resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) else {
+            val output = if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw java.io.IOException("Could not create download entry")
+                resolver.openOutputStream(uri, "w") ?: throw java.io.IOException("Could not open download entry")
+            } else {
                 val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 dir.mkdirs()
-                Uri.fromFile(File(dir, name))
-            } ?: return
-            URL(url).openStream().use { input -> resolver.openOutputStream(uri)?.use { output -> input.copyTo(output) } }
+                FileOutputStream(File(dir, name))
+            }
+            URL(url).openStream().use { input -> output.use { input.copyTo(it) } }
+            if (Build.VERSION.SDK_INT < 29) MediaScannerConnection.scanFile(this, arrayOf(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name).absolutePath), arrayOf("audio/mpeg"), null)
             runOnUiThread { Toast.makeText(this, "Сохранено в Загрузки: $name", Toast.LENGTH_LONG).show() }
         } catch (_: Exception) {
             runOnUiThread { Toast.makeText(this, "Не удалось сохранить файл", Toast.LENGTH_LONG).show() }
