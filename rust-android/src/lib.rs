@@ -1,7 +1,8 @@
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     net::{TcpListener, TcpStream},
+    path::PathBuf,
     sync::{Mutex, OnceLock},
     thread,
 };
@@ -17,6 +18,7 @@ include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
 const API_PORT: u16 = 37456;
 static SESSION: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
 static CURRENT: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
+static CACHE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn session() -> &'static Mutex<serde_json::Value> {
     SESSION.get_or_init(|| {
@@ -62,6 +64,7 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
         return Ok(());
     }
     let mut content_length = 0usize;
+    let mut range_header = None;
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
@@ -70,6 +73,9 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
         if let Some((key, value)) = line.split_once(':') {
             if key.eq_ignore_ascii_case("content-length") {
                 content_length = value.trim().parse().unwrap_or(0);
+            }
+            if key.eq_ignore_ascii_case("range") {
+                range_header = Some(value.trim().to_owned());
             }
         }
     }
@@ -95,6 +101,22 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
                 );
             }
         }
+    }
+
+    if path == "/api/cache_file" {
+        let query: std::collections::HashMap<String, String> = raw_path
+            .split_once('?')
+            .map(|(_, q)| {
+                url::form_urlencoded::parse(q.as_bytes())
+                    .into_owned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        return stream_cached_audio(
+            &mut stream,
+            query.get("key").map(String::as_str).unwrap_or(""),
+            range_header.as_deref(),
+        );
     }
 
     if path.starts_with("/api/") {
@@ -155,6 +177,11 @@ fn api_response(
             (200, json_type, r#"{"status":"ok"}"#.into())
         }
         "/api/local_music" => (200, json_type, "[]".into()),
+        "/api/cache/list" => (200, json_type, cache_list()),
+        "/api/cache/save" if method == "POST" => (200, json_type, cache_save(body)),
+        "/api/cache/delete" if method == "POST" => (200, json_type, cache_delete(body)),
+        "/api/cache/clear" if method == "POST" => (200, json_type, cache_clear()),
+        "/api/open_downloads_dir" => (200, json_type, r#"{"ok":true}"#.into()),
         "/api/check_update" => (200, json_type, r#"{"ok":true,"platform":"android","current_version":"0.0.1","latest_version":"0.0.1","has_update":false}"#.into()),
         "/api/fetch_vk_tracks" => { thread::spawn(refresh_vk_data); (200, json_type, r#"{"status":"ok"}"#.into()) },
         "/api/vk_search" => (200, json_type, vk_search(query.get("q").map(String::as_str).unwrap_or(""))),
@@ -374,6 +401,216 @@ fn refresh_vk_data() {
             );
         }
     }
+}
+
+fn cache_dir() -> PathBuf {
+    std::env::temp_dir().join("mexplayer-audio-cache")
+}
+
+fn cache_index_path() -> PathBuf {
+    cache_dir().join("index.json")
+}
+
+fn sanitize_cache_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(100)
+        .collect()
+}
+
+fn read_cache_index() -> Vec<serde_json::Value> {
+    fs::read(cache_index_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_cache_index(entries: &[serde_json::Value]) {
+    let _ = fs::create_dir_all(cache_dir());
+    let _ = fs::write(
+        cache_index_path(),
+        serde_json::to_vec(entries).unwrap_or_default(),
+    );
+}
+
+fn cache_list() -> String {
+    let _lock = CACHE_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let mut tracks = Vec::new();
+    let mut total_bytes = 0u64;
+    let mut clean = Vec::new();
+    for mut item in read_cache_index() {
+        let key = sanitize_cache_key(item["cache_key"].as_str().unwrap_or(""));
+        if key.is_empty() {
+            continue;
+        }
+        let path = cache_dir().join(format!("{key}.mp3"));
+        let Ok(meta) = fs::metadata(path) else {
+            continue;
+        };
+        if meta.len() < 1024 {
+            continue;
+        }
+        total_bytes += meta.len();
+        if let Some(obj) = item.as_object_mut() {
+            obj.insert("size".into(), meta.len().into());
+            obj.insert(
+                "src".into(),
+                format!("http://127.0.0.1:{API_PORT}/api/cache_file?key={key}").into(),
+            );
+            obj.insert("cached".into(), true.into());
+        }
+        clean.push(item.clone());
+        tracks.push(item);
+    }
+    write_cache_index(&clean);
+    serde_json::json!({"ok":true,"tracks":tracks,"count":tracks.len(),"total_bytes":total_bytes})
+        .to_string()
+}
+
+fn cache_save(body: &[u8]) -> String {
+    let Ok(mut item) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return r#"{"ok":false,"error":"bad_json"}"#.into();
+    };
+    let key = sanitize_cache_key(item["key"].as_str().unwrap_or(""));
+    let url = item["url"].as_str().unwrap_or("");
+    if key.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+        return r#"{"ok":false,"error":"invalid_url_or_key"}"#.into();
+    }
+    let _lock = CACHE_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    if fs::create_dir_all(cache_dir()).is_err() {
+        return r#"{"ok":false,"error":"cache_unavailable"}"#.into();
+    }
+    let target = cache_dir().join(format!("{key}.mp3"));
+    let temp = cache_dir().join(format!("{key}.mp3.part"));
+    let size = match fs::metadata(&target) {
+        Ok(m) if m.len() >= 1024 => m.len(),
+        _ => {
+            let response = match ureq::get(url)
+                .header("User-Agent", "MexPlayer-Android/0.0.1")
+                .call()
+            {
+                Ok(r) => r,
+                Err(_) => return r#"{"ok":false,"error":"download_failed"}"#.into(),
+            };
+            let mut reader = response.into_body().into_reader();
+            let Ok(mut file) = fs::File::create(&temp) else {
+                return r#"{"ok":false,"error":"cache_unavailable"}"#.into();
+            };
+            let Ok(bytes) = std::io::copy(&mut reader, &mut file) else {
+                let _ = fs::remove_file(&temp);
+                return r#"{"ok":false,"error":"download_failed"}"#.into();
+            };
+            if bytes < 1024 {
+                let _ = fs::remove_file(&temp);
+                return r#"{"ok":false,"error":"empty_audio"}"#.into();
+            }
+            if fs::rename(&temp, &target).is_err() {
+                let _ = fs::remove_file(&temp);
+                return r#"{"ok":false,"error":"cache_write_failed"}"#.into();
+            }
+            bytes
+        }
+    };
+    if let Some(obj) = item.as_object_mut() {
+        obj.remove("url");
+        obj.insert("cache_key".into(), key.clone().into());
+        obj.insert("size".into(), size.into());
+        obj.insert(
+            "cached_at".into(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+                .into(),
+        );
+    }
+    let mut entries = read_cache_index();
+    entries.retain(|entry| sanitize_cache_key(entry["cache_key"].as_str().unwrap_or("")) != key);
+    entries.insert(0, item);
+    write_cache_index(&entries);
+    serde_json::json!({"ok":true,"key":key,"size":size,"src":format!("http://127.0.0.1:{API_PORT}/api/cache_file?key={key}")}).to_string()
+}
+
+fn cache_delete(body: &[u8]) -> String {
+    let key = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["key"].as_str().map(sanitize_cache_key))
+        .unwrap_or_default();
+    if key.is_empty() {
+        return r#"{"ok":false,"error":"bad_key"}"#.into();
+    }
+    let _lock = CACHE_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let _ = fs::remove_file(cache_dir().join(format!("{key}.mp3")));
+    let entries: Vec<_> = read_cache_index()
+        .into_iter()
+        .filter(|v| sanitize_cache_key(v["cache_key"].as_str().unwrap_or("")) != key)
+        .collect();
+    write_cache_index(&entries);
+    r#"{"ok":true}"#.into()
+}
+
+fn cache_clear() -> String {
+    let _lock = CACHE_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let _ = fs::remove_dir_all(cache_dir());
+    let _ = fs::create_dir_all(cache_dir());
+    write_cache_index(&[]);
+    r#"{"ok":true}"#.into()
+}
+
+fn stream_cached_audio(
+    stream: &mut TcpStream,
+    raw_key: &str,
+    range: Option<&str>,
+) -> std::io::Result<()> {
+    let key = sanitize_cache_key(raw_key);
+    if key.is_empty() {
+        return write_response(stream, 404, "text/plain", b"Bad cache key");
+    }
+    let mut file = match fs::File::open(cache_dir().join(format!("{key}.mp3"))) {
+        Ok(f) => f,
+        Err(_) => return write_response(stream, 404, "text/plain", b"Not cached"),
+    };
+    let total = file.metadata()?.len();
+    if total == 0 {
+        return write_response(stream, 404, "text/plain", b"Empty cache file");
+    }
+    let mut start = 0u64;
+    let mut end = total - 1;
+    let partial = if let Some(spec) = range.and_then(|v| v.strip_prefix("bytes=")) {
+        let mut parts = spec.splitn(2, '-');
+        start = parts.next().unwrap_or("").parse().unwrap_or(0);
+        if let Some(value) = parts.next().filter(|s| !s.is_empty()) {
+            end = value.parse().unwrap_or(end);
+        }
+        end = end.min(total - 1);
+        if start > end {
+            return write_response(stream, 416, "text/plain", b"Range not satisfiable");
+        }
+        true
+    } else {
+        false
+    };
+    let length = end - start + 1;
+    file.seek(SeekFrom::Start(start))?;
+    let (status, reason) = if partial {
+        (206, "Partial Content")
+    } else {
+        (200, "OK")
+    };
+    write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: audio/mpeg\r\nAccept-Ranges: bytes\r\nContent-Length: {length}\r\n{}Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n", if partial { format!("Content-Range: bytes {start}-{end}/{total}\r\n") } else { String::new() })?;
+    let mut remaining = length;
+    let mut buffer = [0u8; 16 * 1024];
+    while remaining > 0 {
+        let chunk = buffer.len().min(remaining as usize);
+        let read = file.read(&mut buffer[..chunk])?;
+        if read == 0 {
+            break;
+        }
+        stream.write_all(&buffer[..read])?;
+        remaining -= read as u64;
+    }
+    stream.flush()
 }
 
 fn write_response(
