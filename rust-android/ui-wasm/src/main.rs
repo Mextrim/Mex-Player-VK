@@ -177,6 +177,9 @@ fn App() -> Element {
     let favorites = use_signal(Vec::<Track>::new);
     let current = use_signal(|| None::<Track>);
     let mut playback_queue = use_signal(Vec::<Track>::new);
+    let mut shuffled = use_signal(|| false);
+    let mut repeat_mode = use_signal(|| 0u8);
+    let mut queue_open = use_signal(|| false);
     let loading = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut token = use_signal(String::new);
@@ -198,6 +201,9 @@ fn App() -> Element {
         let queue = playback_queue;
         let current_track = current;
         let mut page = page;
+        let shuffled = shuffled;
+        let repeat_mode = repeat_mode;
+        let mut queue_open = queue_open;
         let control = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
             let command = Reflect::get(event.as_ref(), &JsValue::from_str("detail"))
                 .ok()
@@ -217,8 +223,8 @@ fn App() -> Element {
                         }
                     }
                 }
-                "next" => advance_track(queue, current_track, true),
-                "previous" => advance_track(queue, current_track, false),
+                "next" => advance_track(queue, current_track, true, shuffled(), repeat_mode() == 1),
+                "previous" => advance_track(queue, current_track, false, shuffled(), repeat_mode() == 1),
                 _ => {}
             }
         });
@@ -228,7 +234,10 @@ fn App() -> Element {
                 control.as_ref().unchecked_ref(),
             );
             let back = Closure::<dyn FnMut() -> bool>::new(move || {
-                if page() == Page::Home {
+                if queue_open() {
+                    queue_open.set(false);
+                    true
+                } else if page() == Page::Home {
                     false
                 } else {
                     page.set(Page::Home);
@@ -892,12 +901,44 @@ fn App() -> Element {
                         src: current().map(|track| if track.url.is_empty() { track.src } else { track.url }).unwrap_or_default(),
                         onplay: move |_| { if let Some(track) = current() { notify_playback(&track, true); } },
                         onpause: move |_| { if let Some(track) = current() { notify_playback(&track, false); } },
-                        onended: move |_| advance_track(playback_queue, current, true),
+                        onended: move |_| {
+                            if repeat_mode() == 2 {
+                                if let Some(track) = current() { play_track(track, current); }
+                            } else {
+                                advance_track(playback_queue, current, true, shuffled(), repeat_mode() == 1);
+                            }
+                        },
                     }
                     div { class: "player-skip-controls",
-                        button { title: "Предыдущий трек", onclick: move |_| advance_track(playback_queue, current, false), "‹" }
-                        button { title: "Следующий трек", onclick: move |_| advance_track(playback_queue, current, true), "›" }
+                        button { class: if shuffled() { "transport-toggle on" } else { "transport-toggle" }, title: "Перемешать", onclick: move |_| shuffled.set(!shuffled()), "⤨" }
+                        button { class: if repeat_mode() > 0 { "transport-toggle on" } else { "transport-toggle" }, title: if repeat_mode() == 2 { "Повтор трека" } else if repeat_mode() == 1 { "Повтор очереди" } else { "Повтор выключен" }, onclick: move |_| repeat_mode.set((repeat_mode() + 1) % 3), if repeat_mode() == 2 { "↻¹" } else { "↻" } }
+                        button { title: "Предыдущий трек", onclick: move |_| advance_track(playback_queue, current, false, shuffled(), repeat_mode() == 1), "‹" }
+                        button { title: "Следующий трек", onclick: move |_| advance_track(playback_queue, current, true, shuffled(), repeat_mode() == 1), "›" }
+                        button { title: "Очередь", onclick: move |_| queue_open.set(true), "☷" }
                     }
+            }
+
+            if queue_open() {
+                div { class: "queue-overlay",
+                    button { class: "queue-scrim", aria_label: "Закрыть очередь", onclick: move |_| queue_open.set(false) }
+                    section { class: "queue-drawer",
+                        div { class: "queue-heading", div { strong { "Очередь воспроизведения" } span { "{playback_queue().len()} треков" } } button { class: "icon-button", title: "Закрыть", onclick: move |_| queue_open.set(false), "×" } }
+                        if playback_queue().is_empty() {
+                            p { class: "playlist-empty", "Очередь появится после запуска трека из списка." }
+                        } else {
+                            for (index, queued_track) in playback_queue().iter().cloned().enumerate() {
+                                button { class: if current().as_ref() == Some(&queued_track) { "queue-item playing" } else { "queue-item" }, onclick: move |_| {
+                                    play_track(queued_track.clone(), current);
+                                    queue_open.set(false);
+                                },
+                                    span { class: "queue-index", "{index + 1:02}" }
+                                    if queued_track.cover.is_empty() { div { class: "cover-placeholder queue-cover", "M" } } else { img { class: "queue-cover", src: "{queued_track.cover}", alt: "" } }
+                                    span { class: "queue-track-meta", strong { "{queued_track.title}" } span { "{queued_track.artist}" } }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             nav { class: "bottom-nav",
@@ -1313,20 +1354,43 @@ fn play_track(track: Track, mut current: Signal<Option<Track>>) {
     let _ = audio.play();
 }
 
-fn advance_track(queue: Signal<Vec<Track>>, current: Signal<Option<Track>>, forward: bool) {
+fn advance_track(
+    queue: Signal<Vec<Track>>,
+    current: Signal<Option<Track>>,
+    forward: bool,
+    shuffle: bool,
+    repeat_all: bool,
+) {
     let tracks = queue();
     if tracks.is_empty() {
         return;
     }
-    let position = current()
-        .and_then(|track| tracks.iter().position(|item| item == &track))
-        .unwrap_or(if forward { tracks.len() - 1 } else { 0 });
-    let next = if forward {
-        (position + 1) % tracks.len()
-    } else if position == 0 {
-        tracks.len() - 1
+    let position = current().and_then(|track| tracks.iter().position(|item| item == &track));
+    let next = if shuffle && tracks.len() > 1 {
+        let current_index = position.unwrap_or(usize::MAX);
+        let candidates: Vec<usize> = (0..tracks.len())
+            .filter(|index| *index != current_index)
+            .collect();
+        let choice = (js_sys::Math::random() * candidates.len() as f64) as usize;
+        candidates[choice.min(candidates.len() - 1)]
+    } else if let Some(position) = position {
+        if forward {
+            if position + 1 < tracks.len() {
+                position + 1
+            } else if repeat_all {
+                0
+            } else {
+                return;
+            }
+        } else if position > 0 {
+            position - 1
+        } else {
+            0
+        }
+    } else if forward {
+        0
     } else {
-        position - 1
+        tracks.len() - 1
     };
     if let Some(track) = tracks.get(next) {
         play_track(track.clone(), current);
