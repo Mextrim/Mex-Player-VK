@@ -64,7 +64,7 @@ class MainActivity : WryActivity() {
             if (gForce > 2.45 && now - lastShakeAt > 1400L) {
                 lastShakeAt = now
                 if (hapticsEnabled) vibrateTickOnUi()
-                activeWebView?.post { activeWebView?.evaluateJavascript("if(typeof nextTrack==='function'){nextTrack();if(typeof showToast==='function')showToast('Встряхивание: следующий трек','fa-solid fa-forward-step');}", null) }
+                activeWebView?.post { activeWebView?.evaluateJavascript("window.dispatchEvent(new CustomEvent('mex-player-control',{detail:'next'}));", null) }
             }
         }
     }
@@ -116,17 +116,17 @@ class MainActivity : WryActivity() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                    activeWebView?.post { activeWebView?.evaluateJavascript("if(typeof audio!=='undefined'&&audio&&!audio.paused){audio.pause();if(typeof isPlaying!=='undefined')isPlaying=false;if(typeof updatePlayerUI==='function')updatePlayerUI();}", null) }
+                    activeWebView?.post { activeWebView?.evaluateJavascript("window.dispatchEvent(new CustomEvent('mex-player-control',{detail:'pause'}));", null) }
                     return
                 }
                 if (intent?.action == MexMediaBrowserService.ACTION_PAUSE_WEBVIEW) {
-                    activeWebView?.post { activeWebView?.evaluateJavascript("if(typeof audio!=='undefined'&&audio&&!audio.paused){audio.pause();if(typeof isPlaying!=='undefined')isPlaying=false;if(typeof updatePlayerUI==='function')updatePlayerUI();}", null) }
+                    activeWebView?.post { activeWebView?.evaluateJavascript("window.dispatchEvent(new CustomEvent('mex-player-control',{detail:'pause'}));", null) }
                     return
                 }
                 val js = when (intent?.getStringExtra("cmd")) {
-                    AudioService.ACTION_PREV -> "if(typeof prevTrack==='function')prevTrack();"
-                    AudioService.ACTION_NEXT -> "if(typeof nextTrack==='function')nextTrack();"
-                    AudioService.ACTION_TOGGLE -> "if(typeof togglePlay==='function')togglePlay();"
+                    AudioService.ACTION_PREV -> "window.dispatchEvent(new CustomEvent('mex-player-control',{detail:'previous'}));"
+                    AudioService.ACTION_NEXT -> "window.dispatchEvent(new CustomEvent('mex-player-control',{detail:'next'}));"
+                    AudioService.ACTION_TOGGLE -> "window.dispatchEvent(new CustomEvent('mex-player-control',{detail:'toggle'}));"
                     else -> return
                 }
                 activeWebView?.post { activeWebView?.evaluateJavascript(js, null) }
@@ -190,7 +190,7 @@ class MainActivity : WryActivity() {
             moveTaskToBack(true)
             return
         }
-        val script = "(function(){var dl=document.getElementById('downloadStatusPill');if(dl&&dl.classList.contains('visible')){if(typeof hideDownloadPill==='function')hideDownloadPill();return 'handled';}var np=document.getElementById('nowPlayingOverlay');if(np&&np.classList.contains('open')){toggleNowPlayingView(false);return 'handled';}var q=document.getElementById('queueDrawer');if(q&&q.classList.contains('open')){toggleQueueDrawer(false);return 'handled';}var m=document.querySelector('.modal-overlay.active,.modal-overlay.open');if(m){m.classList.remove('active');m.classList.remove('open');return 'handled';}if(typeof lastActiveTab!=='undefined'&&lastActiveTab!=='home'){switchTab('home');return 'handled';}return 'exit';})()"
+        val script = "(function(){if(window.mexPlayerBack){return window.mexPlayerBack()?'handled':'exit';}return 'exit';})()"
         webView.evaluateJavascript(script) { result ->
             if (result == null || !result.contains("handled")) moveTaskToBack(true)
         }
@@ -318,7 +318,7 @@ class MainActivity : WryActivity() {
                 val token = Uri.parse("https://local.invalid/?$fragment").getQueryParameter("access_token") ?: return false
                 val uid = Uri.parse("https://local.invalid/?$fragment").getQueryParameter("user_id") ?: ""
                 dialog.dismiss()
-                val callback = "http://127.0.0.1:37456/?vk_token=${Uri.encode(token)}&vk_user_id=${Uri.encode(uid)}"
+                val callback = "http://127.0.0.1:37456/rust-ui/?vk_token=${Uri.encode(token)}&vk_user_id=${Uri.encode(uid)}"
                 activeWebView?.post { activeWebView?.loadUrl(callback) }
                 return true
             }

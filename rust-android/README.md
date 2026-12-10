@@ -6,18 +6,20 @@ Android 5.0 (API 21) as the current minimum supported version. The universal
 APK includes 64-bit and 32-bit ARM support.
 
 The Android entry point, embedded asset server, session handling, VK API
-transport, audio cache, track search, charts, playlists, and playlist actions
-are implemented in Rust. The new mobile interface is also written in Rust
-(Dioxus compiled to WebAssembly) and is available as a preview from Settings;
-its home, VK search, favorites, local music, offline cache, and radio catalog
-screens are implemented, including 60 radio stations and genre filters. The
-existing interface remains available while the remaining screens are
-migrated. Artwork and both interfaces are bundled in the APK. A small Kotlin/Java Android adapter provides the WebView bridge, local
-music access, Downloads-folder export, media notification and lock-screen
-controls, Android Auto browsing/playback, ten-band native equalizer, VK
-sign-in, and device settings hooks. VK sessions and offline tracks are stored in the app's private files
-directory and survive restarts. Unimplemented backend endpoints return an
-explicit `503` response instead of fake success.
+transport, audio cache, search, charts, playlists, and playlist actions are
+implemented in Rust. Android now opens the Rust mobile interface by default;
+it is written in Dioxus and compiled to WebAssembly. The interface includes
+VK login and library, VK playlists, local music, favorites, charts, offline
+cache, MP3 downloads, and 60 radio stations with genre filters. Playback
+includes a sleep timer, next/previous controls, and media notification and
+lock-screen integration. Appearance, the ten-band equalizer, shake-to-skip,
+and keep-screen-on options are available in Settings. Theme and audio settings
+are saved on the device. A small Kotlin/Java Android adapter supplies Android
+system capabilities, including local music access, Downloads-folder export,
+media controls, VK sign-in, and native equalizer. VK sessions and offline
+tracks are stored in the app's private files directory and survive restarts.
+Unimplemented backend endpoints return an explicit `503` response instead
+of fake success.
 
 Build-time Android glue lives in `native-android/` and is copied into the
 generated Wry project by `build-android.sh`. The app requests media and

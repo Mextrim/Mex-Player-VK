@@ -243,7 +243,7 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
     let raw_path = request.next().unwrap_or("/");
     let path = raw_path.split('?').next().unwrap_or("/");
 
-    if path == "/" {
+    if path == "/" || path == "/rust-ui/" {
         if let Some((_, query)) = raw_path.split_once('?') {
             let params: std::collections::HashMap<String, String> =
                 url::form_urlencoded::parse(query.as_bytes())
@@ -870,7 +870,7 @@ fn build_window(target: &EventLoopWindowTarget<()>) -> anyhow::Result<Window> {
 
 fn build_webview(window: &Window) -> anyhow::Result<WebView> {
     let builder = WebViewBuilder::new()
-        .with_url(&format!("http://127.0.0.1:{API_PORT}/"))
+        .with_url(&format!("http://127.0.0.1:{API_PORT}/rust-ui/"))
         .with_initialization_script(r#"
           if (window.MexAndroid && window.MexAndroid.configureStorage) window.MexAndroid.configureStorage();
           window.MexAndroid = window.MexAndroid || {

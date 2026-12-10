@@ -1,7 +1,9 @@
 use dioxus::prelude::*;
 use gloo_net::http::Request;
+use gloo_timers::future::TimeoutFuture;
 use js_sys::{Array, Function, Reflect};
 use serde::{Deserialize, Serialize};
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::HtmlAudioElement;
 
@@ -51,6 +53,26 @@ struct RadioStation {
     src: String,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+struct Playlist {
+    #[serde(default)]
+    id: i64,
+    #[serde(default)]
+    owner_id: i64,
+    #[serde(default)]
+    access_key: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    count: usize,
+    #[serde(default)]
+    year: i64,
+    #[serde(default)]
+    is_album: bool,
+    #[serde(default)]
+    cover: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct TrackReply {
     #[serde(default)]
@@ -59,6 +81,16 @@ struct TrackReply {
     error: String,
     #[serde(default)]
     tracks: Vec<Track>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlaylistReply {
+    #[serde(default)]
+    ok: bool,
+    #[serde(default)]
+    error: String,
+    #[serde(default)]
+    playlists: Vec<Playlist>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,24 +147,114 @@ fn App() -> Element {
     let mut page = use_signal(|| Page::Home);
     let mut query = use_signal(String::new);
     let tracks = use_signal(Vec::<Track>::new);
+    let playlists = use_signal(Vec::<Playlist>::new);
+    let mut selected_playlist = use_signal(|| None::<Playlist>);
     let radio_stations = use_signal(Vec::<RadioStation>::new);
     let local_tracks = use_signal(Vec::<Track>::new);
     let cached_tracks = use_signal(Vec::<Track>::new);
     let favorites = use_signal(Vec::<Track>::new);
     let current = use_signal(|| None::<Track>);
+    let mut playback_queue = use_signal(Vec::<Track>::new);
     let loading = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut token = use_signal(String::new);
+    let vk_connected = use_signal(|| false);
     let mut showing_cache = use_signal(|| false);
     let mut radio_genre = use_signal(String::new);
+    let mut theme = use_signal(|| "midnight".to_owned());
+    let mut keep_screen_on = use_signal(|| false);
+    let mut shake_to_skip = use_signal(|| false);
+    let mut eq_gains = use_signal(|| vec![0i32; 10]);
+    let mut sleep_minutes = use_signal(|| 30u32);
+    let mut sleep_active = use_signal(|| false);
+    let mut sleep_generation = use_signal(|| 0u64);
+
+    use_effect(move || {
+        let queue = playback_queue;
+        let current_track = current;
+        let mut page = page;
+        let control = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            let command = Reflect::get(event.as_ref(), &JsValue::from_str("detail"))
+                .ok()
+                .and_then(|value| value.as_string())
+                .unwrap_or_default();
+            match command.as_str() {
+                "toggle" | "pause" => {
+                    if let Some(audio) = web_sys::window()
+                        .and_then(|window| window.document())
+                        .and_then(|document| document.get_element_by_id("rust-player"))
+                        .and_then(|element| element.dyn_into::<HtmlAudioElement>().ok())
+                    {
+                        if command == "toggle" && audio.paused() {
+                            let _ = audio.play();
+                        } else if !audio.paused() {
+                            let _ = audio.pause();
+                        }
+                    }
+                }
+                "next" => advance_track(queue, current_track, true),
+                "previous" => advance_track(queue, current_track, false),
+                _ => {}
+            }
+        });
+        if let Some(window) = web_sys::window() {
+            let _ = window.add_event_listener_with_callback(
+                "mex-player-control",
+                control.as_ref().unchecked_ref(),
+            );
+            let back = Closure::<dyn FnMut() -> bool>::new(move || {
+                if page() == Page::Home {
+                    false
+                } else {
+                    page.set(Page::Home);
+                    true
+                }
+            });
+            let _ = Reflect::set(
+                window.as_ref(),
+                &JsValue::from_str("mexPlayerBack"),
+                back.as_ref(),
+            );
+            back.forget();
+        }
+        control.forget();
+    });
 
     use_effect(move || {
         let mut tracks = tracks;
         let mut loading = loading;
         let mut favorites = favorites;
+        let mut vk_connected = vk_connected;
+        let mut theme = theme;
+        let mut keep_screen_on = keep_screen_on;
+        let mut shake_to_skip = shake_to_skip;
+        let mut eq_gains = eq_gains;
         if let Some(storage) =
             web_sys::window().and_then(|window| window.local_storage().ok().flatten())
         {
+            if let Ok(Some(saved_theme)) = storage.get_item("mexplayer-rust-theme") {
+                theme.set(saved_theme);
+            }
+            if let Ok(Some(enabled)) = storage.get_item("mexplayer-rust-keep-screen-on") {
+                let value = enabled == "true";
+                keep_screen_on.set(value);
+                let _ = native_call("setKeepScreenOn", &[JsValue::from_bool(value)]);
+            }
+            if let Ok(Some(enabled)) = storage.get_item("mexplayer-rust-shake-to-skip") {
+                let value = enabled == "true";
+                shake_to_skip.set(value);
+                let _ = native_call("setShakeToSkip", &[JsValue::from_bool(value)]);
+            }
+            if let Ok(Some(saved_eq)) = storage.get_item("mexplayer-rust-equalizer") {
+                if let Ok(values) = serde_json::from_str::<Vec<i32>>(&saved_eq) {
+                    if values.len() == 10 {
+                        eq_gains.set(values.clone());
+                        if let Ok(serialized) = serde_json::to_string(&values) {
+                            let _ = native_call("setNativeEq", &[JsValue::from_str(&serialized)]);
+                        }
+                    }
+                }
+            }
             if let Ok(Some(saved)) = storage.get_item("mexplayer-rust-favorites") {
                 if let Ok(items) = serde_json::from_str::<Vec<Track>>(&saved) {
                     favorites.set(items);
@@ -141,6 +263,7 @@ fn App() -> Element {
         }
         spawn(async move {
             loading.set(true);
+            vk_connected.set(fetch_vk_connected().await.unwrap_or(false));
             match fetch_tracks("/api/vk_charts?kind=top100".to_owned()).await {
                 Ok(items) => tracks.set(items),
                 Err(message) => {
@@ -176,9 +299,9 @@ fn App() -> Element {
         .collect::<Vec<_>>();
 
     rsx! {
-        main { class: "app-shell",
+        main { class: "app-shell", "data-theme": "{theme}",
             header { class: "topbar",
-                a { class: "brand", href: "/", "M" }
+                button { class: "brand", onclick: move |_| page.set(Page::Home), "M" }
                 div { class: "brand-copy",
                     strong { "Mex Player" }
                     span { "Rust edition · 0.0.1" }
@@ -287,43 +410,190 @@ fn App() -> Element {
 
                 if page() == Page::Settings {
                     section { class: "settings-panel",
-                        h2 { "Подключение VK" }
-                        p { "Вставь токен VK, чтобы искать музыку и загружать свою медиатеку." }
-                        button {
-                            class: "secondary-button",
-                            onclick: move |_| {
-                                if native_call("openVkLogin", &[]).is_none() {
-                                    notice.set("Вход VK доступен в Android-приложении".to_owned());
-                                }
-                            },
-                            "Войти через VK ID"
+                        div { class: "settings-card-heading",
+                            div { class: "settings-icon", "VK" }
+                            div { h2 { "Музыка ВКонтакте" } p { "Вход через VK ID откроется в безопасном окне." } }
                         }
-                        input {
-                            class: "token-input",
-                            value: "{token}",
-                            placeholder: "Токен VK",
-                            oninput: move |event| token.set(event.value()),
+                        div { class: if vk_connected() { "connection-state connected" } else { "connection-state" },
+                            span { class: "connection-dot" }
+                            strong { if vk_connected() { "Аккаунт подключён" } else { "Аккаунт не подключён" } }
                         }
-                        button {
-                            class: "primary-button",
-                            onclick: move |_| {
-                                let value = token().trim().to_owned();
-                                let mut notice = notice;
-                                if value.is_empty() {
-                                    notice.set("Вставь токен VK перед сохранением".to_owned());
-                                    return;
-                                }
-                                spawn(async move {
-                                    let body = serde_json::json!({"token": value, "connected": true, "tracks": []}).to_string();
-                                    match Request::post("/api/save_token").header("Content-Type", "application/json").body(body).unwrap().send().await {
-                                        Ok(_) => notice.set("Токен сохранён. Загружаем музыку VK…".to_owned()),
-                                        Err(_) => notice.set("Не удалось связаться с приложением".to_owned()),
+                        if vk_connected() {
+                            div { class: "settings-actions",
+                                button { class: "primary-button", onclick: move |_| {
+                                    let mut loading = loading;
+                                    let mut notice = notice;
+                                    spawn(async move {
+                                        loading.set(true);
+                                        match Request::get("/api/fetch_vk_tracks").send().await {
+                                            Ok(response) if response.ok() => notice.set("Обновление медиатеки VK запущено".to_owned()),
+                                            _ => notice.set("Не удалось обновить медиатеку VK".to_owned()),
+                                        }
+                                        loading.set(false);
+                                    });
+                                }, "Обновить медиатеку" }
+                                button { class: "secondary-button", onclick: move |_| {
+                                    let mut vk_connected = vk_connected;
+                                    let mut tracks = tracks;
+                                    let mut playlists = playlists;
+                                    let mut notice = notice;
+                                    spawn(async move {
+                                        match Request::get("/api/disconnect_vk").send().await {
+                                            Ok(response) if response.ok() => {
+                                                vk_connected.set(false);
+                                                tracks.set(Vec::new());
+                                                playlists.set(Vec::new());
+                                                notice.set("Аккаунт VK отключён".to_owned());
+                                            }
+                                            _ => notice.set("Не удалось отключить VK".to_owned()),
+                                        }
+                                    });
+                                }, "Отключить" }
+                            }
+                        } else {
+                            button {
+                                class: "primary-button",
+                                onclick: move |_| {
+                                    if native_call("openVkLogin", &[]).is_none() {
+                                        notice.set("Вход VK ID доступен в приложении на Android".to_owned());
                                     }
-                                });
-                            },
-                            "Сохранить токен"
+                                },
+                                "Подключить VK ID"
+                            }
+                            details { class: "manual-token",
+                                summary { "Подключить вручную" }
+                                input { class: "token-input", value: "{token}", placeholder: "Токен VK", oninput: move |event| token.set(event.value()) }
+                                button { class: "secondary-button", onclick: move |_| {
+                                    let value = token().trim().to_owned();
+                                    let mut notice = notice;
+                                    let mut vk_connected = vk_connected;
+                                    if value.is_empty() {
+                                        notice.set("Вставь токен VK перед сохранением".to_owned());
+                                        return;
+                                    }
+                                    spawn(async move {
+                                        let body = serde_json::json!({"token": value, "connected": true, "tracks": []}).to_string();
+                                        match Request::post("/api/save_token").header("Content-Type", "application/json").body(body).unwrap().send().await {
+                                            Ok(_) => { vk_connected.set(true); notice.set("Токен сохранён. Загружаем музыку VK…".to_owned()); }
+                                            Err(_) => notice.set("Не удалось связаться с приложением".to_owned()),
+                                        }
+                                    });
+                                }, "Сохранить токен" }
+                            }
                         }
-                        a { class: "legacy-link", href: "/", "Вернуться к полной текущей версии" }
+                    }
+                    section { class: "settings-panel",
+                        h2 { "Оформление" }
+                        p { "Выбери цветовую тему. Настройка сохраняется на телефоне." }
+                        div { class: "theme-grid",
+                            for (id, name, color) in [("midnight", "Mex Midnight", "#7654e8"), ("cyberpunk", "Cyberpunk", "#ff3e9d"), ("emerald", "Emerald", "#35c990"), ("ocean", "Ocean", "#26c8db")] {
+                                button { class: if theme() == id { "theme-option selected" } else { "theme-option" }, onclick: move |_| {
+                                    theme.set(id.to_owned());
+                                    if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+                                        let _ = storage.set_item("mexplayer-rust-theme", id);
+                                    }
+                                    let _ = native_call("setSystemBarColor", &[JsValue::from_str("#101016"), JsValue::from_bool(false)]);
+                                },
+                                    span { class: "theme-swatch", style: "background:{color}" }
+                                    span { "{name}" }
+                                    if theme() == id { span { class: "theme-checkmark", "✓" } }
+                                }
+                            }
+                        }
+                    }
+                    section { class: "settings-panel",
+                        h2 { "Эквалайзер" }
+                        p { "Настрой звук для этого устройства." }
+                        div { class: "equalizer-grid",
+                            for (index, band) in ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"].iter().enumerate() {
+                                label { class: "equalizer-band",
+                                    span { "{band}" }
+                                    input { type: "range", min: "-12", max: "12", step: "1", value: "{eq_gains()[index]}", oninput: move |event| {
+                                        let mut gains = eq_gains();
+                                        gains[index] = event.value().parse::<i32>().unwrap_or(0);
+                                        eq_gains.set(gains.clone());
+                                        if let Ok(serialized) = serde_json::to_string(&gains) {
+                                            let _ = native_call("setNativeEq", &[JsValue::from_str(&serialized)]);
+                                        }
+                                        if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+                                            if let Ok(serialized) = serde_json::to_string(&gains) { let _ = storage.set_item("mexplayer-rust-equalizer", &serialized); }
+                                        }
+                                    } }
+                                    strong { "{eq_gains()[index]} dB" }
+                                }
+                            }
+                        }
+                        button { class: "secondary-button", onclick: move |_| {
+                            let gains = vec![0i32; 10];
+                            eq_gains.set(gains.clone());
+                            if let Ok(serialized) = serde_json::to_string(&gains) {
+                                let _ = native_call("setNativeEq", &[JsValue::from_str(&serialized)]);
+                                if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) { let _ = storage.set_item("mexplayer-rust-equalizer", &serialized); }
+                            }
+                        }, "Сбросить эквалайзер" }
+                    }
+                    section { class: "settings-panel",
+                        h2 { "Воспроизведение" }
+                        p { "Управление звуком и поведением плеера на Android." }
+                        div { class: "settings-toggle-list",
+                            button { class: if keep_screen_on() { "settings-toggle on" } else { "settings-toggle" }, onclick: move |_| {
+                                let enabled = !keep_screen_on();
+                                keep_screen_on.set(enabled);
+                                let _ = native_call("setKeepScreenOn", &[JsValue::from_bool(enabled)]);
+                                if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) { let _ = storage.set_item("mexplayer-rust-keep-screen-on", if enabled { "true" } else { "false" }); }
+                            }, span { "Не выключать экран при воспроизведении" } span { class: "toggle-indicator" } }
+                            button { class: if shake_to_skip() { "settings-toggle on" } else { "settings-toggle" }, onclick: move |_| {
+                                let enabled = !shake_to_skip();
+                                shake_to_skip.set(enabled);
+                                let _ = native_call("setShakeToSkip", &[JsValue::from_bool(enabled)]);
+                                if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) { let _ = storage.set_item("mexplayer-rust-shake-to-skip", if enabled { "true" } else { "false" }); }
+                            }, span { "Переключать трек встряхиванием" } span { class: "toggle-indicator" } }
+                        }
+                        button { class: "secondary-button", onclick: move |_| { let _ = native_call("openBatterySettings", &[]); }, "Настроить работу в фоне" }
+                    }
+                    section { class: "settings-panel",
+                        h2 { "Таймер сна" }
+                        p { "Плеер остановит музыку по окончании выбранного времени." }
+                        div { class: "sleep-timer-controls",
+                            select { value: "{sleep_minutes}", disabled: sleep_active(), onchange: move |event| sleep_minutes.set(event.value().parse().unwrap_or(30)),
+                                option { value: "15", "15 минут" }
+                                option { value: "30", "30 минут" }
+                                option { value: "45", "45 минут" }
+                                option { value: "60", "1 час" }
+                                option { value: "90", "1 ч 30 мин" }
+                                option { value: "120", "2 часа" }
+                            }
+                            if sleep_active() {
+                                button { class: "secondary-button", onclick: move |_| {
+                                    sleep_generation.set(sleep_generation() + 1);
+                                    sleep_active.set(false);
+                                    notice.set("Таймер сна остановлен".to_owned());
+                                }, "Остановить" }
+                            } else {
+                                button { class: "primary-button", onclick: move |_| {
+                                    let generation = sleep_generation() + 1;
+                                    sleep_generation.set(generation);
+                                    sleep_active.set(true);
+                                    notice.set(format!("Таймер сна: {} мин.", sleep_minutes()));
+                                    let minutes = sleep_minutes();
+                                    let mut sleep_active = sleep_active;
+                                    let sleep_generation = sleep_generation;
+                                    let mut notice = notice;
+                                    spawn(async move {
+                                        TimeoutFuture::new(minutes.saturating_mul(60_000)).await;
+                                        if sleep_generation() == generation {
+                                            if let Some(audio) = web_sys::window()
+                                                .and_then(|window| window.document())
+                                                .and_then(|document| document.get_element_by_id("rust-player"))
+                                                .and_then(|element| element.dyn_into::<HtmlAudioElement>().ok())
+                                            { let _ = audio.pause(); }
+                                            sleep_active.set(false);
+                                            notice.set("Таймер сна остановил воспроизведение".to_owned());
+                                        }
+                                    });
+                                }, "Запустить" }
+                            }
+                        }
                     }
                 } else if page() == Page::Radio {
                     section { class: "radio-section",
@@ -386,6 +656,65 @@ fn App() -> Element {
                             }
                             if loading() { span { class: "loading-label", "Загружаем…" } }
                         }
+                        if page() == Page::Music {
+                            div { class: "playlist-shelf",
+                                div { class: "playlist-shelf-heading",
+                                    div { strong { "Плейлисты и альбомы VK" } span { "{playlists().len()} подборок" } }
+                                    button { class: "refresh-button", onclick: move |_| {
+                                        let mut playlists = playlists;
+                                        let mut notice = notice;
+                                        spawn(async move {
+                                            match fetch_playlists().await {
+                                                Ok(items) => { playlists.set(items); notice.set(String::new()); }
+                                                Err(message) => notice.set(message),
+                                            }
+                                        });
+                                    }, "Обновить" }
+                                }
+                                if playlists().is_empty() {
+                                    p { class: "playlist-empty", "Плейлисты появятся после подключения VK." }
+                                } else {
+                                    div { class: "playlist-grid",
+                                        button { class: if selected_playlist().is_none() { "playlist-card selected" } else { "playlist-card" }, onclick: move |_| {
+                                            selected_playlist.set(None);
+                                            let mut tracks = tracks;
+                                            let mut notice = notice;
+                                            spawn(async move {
+                                                match fetch_user_tracks().await {
+                                                    Ok(items) => { tracks.set(items); notice.set("Моя музыка VK".to_owned()); }
+                                                    Err(message) => notice.set(message),
+                                                }
+                                            });
+                                        },
+                                            div { class: "playlist-cover playlist-cover-default", "♫" }
+                                            strong { "Вся моя музыка" }
+                                            span { "Треки VK" }
+                                        }
+                                        for playlist in playlists().iter().cloned() {
+                                            PlaylistCard {
+                                                key: "{playlist.owner_id}_{playlist.id}",
+                                                playlist: playlist.clone(),
+                                                selected: selected_playlist().as_ref() == Some(&playlist),
+                                                on_select: move |selected: Playlist| {
+                                                    selected_playlist.set(Some(selected.clone()));
+                                                    let mut tracks = tracks;
+                                                    let mut loading = loading;
+                                                    let mut notice = notice;
+                                                    spawn(async move {
+                                                        loading.set(true);
+                                                        match fetch_playlist_tracks(&selected).await {
+                                                            Ok(items) => { tracks.set(items); notice.set(selected.title.clone()); }
+                                                            Err(message) => notice.set(message),
+                                                        }
+                                                        loading.set(false);
+                                                    });
+                                                },
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if visible_tracks.is_empty() && !loading() {
                             div { class: "empty-panel compact-empty",
                                 h3 { if page() == Page::Files { "Музыка не найдена" } else { "Пока нет треков" } }
@@ -402,7 +731,15 @@ fn App() -> Element {
                                         track: track.clone(),
                                         position: index + 1,
                                         is_current: current().as_ref() == Some(&track),
-                                        on_play: move |selected: Track| play_track(selected, current),
+                                        on_play: move |selected: Track| {
+                                            let queue = match page() {
+                                                Page::Favorites => favorites(),
+                                                Page::Files => if showing_cache() { cached_tracks() } else { local_tracks() },
+                                                _ => tracks(),
+                                            };
+                                            playback_queue.set(queue);
+                                            play_track(selected, current);
+                                        },
                                         on_favorite: move |selected: Track| toggle_favorite(selected, favorites),
                                         on_cache: move |selected: Track| {
                                             let mut notice = notice;
@@ -453,6 +790,11 @@ fn App() -> Element {
                         src: current().map(|track| if track.url.is_empty() { track.src } else { track.url }).unwrap_or_default(),
                         onplay: move |_| { if let Some(track) = current() { notify_playback(&track, true); } },
                         onpause: move |_| { if let Some(track) = current() { notify_playback(&track, false); } },
+                        onended: move |_| advance_track(playback_queue, current, true),
+                    }
+                    div { class: "player-skip-controls",
+                        button { title: "Предыдущий трек", onclick: move |_| advance_track(playback_queue, current, false), "‹" }
+                        button { title: "Следующий трек", onclick: move |_| advance_track(playback_queue, current, true), "›" }
                     }
             }
 
@@ -473,12 +815,19 @@ fn App() -> Element {
                                     }
                                 });
                             } else if item == Page::Music {
+                                let mut playlists = playlists;
                                 let mut tracks = tracks;
                                 let mut notice = notice;
                                 let mut loading = loading;
+                                let mut selected_playlist = selected_playlist;
+                                selected_playlist.set(None);
                                 tracks.set(Vec::new());
                                 spawn(async move {
                                     loading.set(true);
+                                    match fetch_playlists().await {
+                                        Ok(items) => playlists.set(items),
+                                        Err(message) => notice.set(message),
+                                    }
                                     match fetch_user_tracks().await {
                                         Ok(items) => { tracks.set(items); notice.set(String::new()); }
                                         Err(message) => notice.set(message),
@@ -538,6 +887,24 @@ fn RadioCard(
                 button { class: "station-like", title: "Добавить в избранное", onclick: move |_| on_favorite.call(favorite_station.clone()), "♡" }
                 button { class: "station-play", title: "Слушать эфир", onclick: move |_| on_play.call(station.clone()), if is_current { "Ⅱ" } else { "▶" } }
             }
+        }
+    }
+}
+
+#[component]
+fn PlaylistCard(playlist: Playlist, selected: bool, on_select: EventHandler<Playlist>) -> Element {
+    let selected_playlist = playlist.clone();
+    rsx! {
+        button {
+            class: if selected { "playlist-card selected" } else { "playlist-card" },
+            onclick: move |_| on_select.call(selected_playlist.clone()),
+            if playlist.cover.is_empty() {
+                div { class: "playlist-cover playlist-cover-default", "♫" }
+            } else {
+                img { class: "playlist-cover", src: "{playlist.cover}", alt: "" }
+            }
+            strong { "{playlist.title}" }
+            span { if playlist.year > 0 { "{playlist.count} треков · {playlist.year}" } else { "{playlist.count} треков" } }
         }
     }
 }
@@ -620,6 +987,46 @@ async fn fetch_user_tracks() -> Result<Vec<Track>, String> {
     }
     serde_json::from_value(value["tracks"].clone())
         .map_err(|_| "Не удалось прочитать медиатеку VK".to_owned())
+}
+
+async fn fetch_vk_connected() -> Result<bool, String> {
+    let response = Request::get("/api/session")
+        .send()
+        .await
+        .map_err(|_| "Не удалось проверить подключение VK".to_owned())?;
+    let value: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|_| "Сервер вернул некорректный статус VK".to_owned())?;
+    Ok(value["connected"].as_bool().unwrap_or(false))
+}
+
+async fn fetch_playlists() -> Result<Vec<Playlist>, String> {
+    let response = Request::get("/api/vk_playlists")
+        .send()
+        .await
+        .map_err(|_| "Не удалось загрузить плейлисты VK".to_owned())?;
+    let reply: PlaylistReply = response
+        .json()
+        .await
+        .map_err(|_| "Сервер вернул некорректный список плейлистов".to_owned())?;
+    if reply.ok {
+        Ok(reply.playlists)
+    } else if reply.error == "no_token" {
+        Err("Подключи VK в настройках, чтобы открыть плейлисты".to_owned())
+    } else {
+        Err("Не удалось загрузить плейлисты VK".to_owned())
+    }
+}
+
+async fn fetch_playlist_tracks(playlist: &Playlist) -> Result<Vec<Track>, String> {
+    let url = format!(
+        "/api/vk_playlist_tracks?owner_id={}&album_id={}&access_key={}",
+        playlist.owner_id,
+        playlist.id,
+        urlencoding::encode(&playlist.access_key)
+    );
+    fetch_tracks(url).await
 }
 
 async fn fetch_cache_tracks() -> Result<Vec<Track>, String> {
@@ -748,6 +1155,26 @@ fn play_track(track: Track, mut current: Signal<Option<Track>>) {
         &track.url
     });
     let _ = audio.play();
+}
+
+fn advance_track(queue: Signal<Vec<Track>>, current: Signal<Option<Track>>, forward: bool) {
+    let tracks = queue();
+    if tracks.is_empty() {
+        return;
+    }
+    let position = current()
+        .and_then(|track| tracks.iter().position(|item| item == &track))
+        .unwrap_or(if forward { tracks.len() - 1 } else { 0 });
+    let next = if forward {
+        (position + 1) % tracks.len()
+    } else if position == 0 {
+        tracks.len() - 1
+    } else {
+        position - 1
+    };
+    if let Some(track) = tracks.get(next) {
+        play_track(track.clone(), current);
+    }
 }
 
 fn format_duration(seconds: u64) -> String {
