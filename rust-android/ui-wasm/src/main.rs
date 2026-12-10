@@ -280,9 +280,8 @@ fn App() -> Element {
                 if let Ok(values) = serde_json::from_str::<Vec<i32>>(&saved_eq) {
                     if values.len() == 10 {
                         eq_gains.set(values.clone());
-                        if let Ok(serialized) = serde_json::to_string(&values) {
-                            let _ = native_call("setNativeEq", &[JsValue::from_str(&serialized)]);
-                        }
+                        let native_values = gains_to_native_string(&values);
+                        let _ = native_call("setNativeEq", &[JsValue::from_str(&native_values)]);
                     }
                 }
             }
@@ -543,9 +542,8 @@ fn App() -> Element {
                                         let mut gains = eq_gains();
                                         gains[index] = event.value().parse::<i32>().unwrap_or(0);
                                         eq_gains.set(gains.clone());
-                                        if let Ok(serialized) = serde_json::to_string(&gains) {
-                                            let _ = native_call("setNativeEq", &[JsValue::from_str(&serialized)]);
-                                        }
+                                        let native_values = gains_to_native_string(&gains);
+                                        let _ = native_call("setNativeEq", &[JsValue::from_str(&native_values)]);
                                         if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
                                             if let Ok(serialized) = serde_json::to_string(&gains) { let _ = storage.set_item("mexplayer-rust-equalizer", &serialized); }
                                         }
@@ -558,7 +556,8 @@ fn App() -> Element {
                             let gains = vec![0i32; 10];
                             eq_gains.set(gains.clone());
                             if let Ok(serialized) = serde_json::to_string(&gains) {
-                                let _ = native_call("setNativeEq", &[JsValue::from_str(&serialized)]);
+                                let native_values = gains_to_native_string(&gains);
+                                let _ = native_call("setNativeEq", &[JsValue::from_str(&native_values)]);
                                 if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) { let _ = storage.set_item("mexplayer-rust-equalizer", &serialized); }
                             }
                         }, "Сбросить эквалайзер" }
@@ -1286,6 +1285,14 @@ fn notify_playback(track: &Track, playing: bool) {
             JsValue::from_f64(track.duration as f64),
         ],
     );
+}
+
+fn gains_to_native_string(gains: &[i32]) -> String {
+    gains
+        .iter()
+        .map(i32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn play_track(track: Track, mut current: Signal<Option<Track>>) {
