@@ -40,6 +40,8 @@ Get-Content $propsPath | Where-Object { $_ -match '=' -and $_ -notmatch '^\s*#' 
 }
 $ksPath = Join-Path $signingDir $props['storeFile']
 if (-not (Test-Path $ksPath)) { throw "Missing signing key $ksPath" }
+$indexPath = Join-Path $repoRoot 'ui\index.html'
+if (-not (Test-Path $indexPath -PathType Leaf)) { throw "Missing Android web app entry point: $indexPath" }
 
 $work = Join-Path $env:TEMP ('mexplayer_apk_' + [guid]::NewGuid().ToString('N'))
 Write-Host "Building with $($buildTools.Name) / $($platform.Name)"
@@ -55,8 +57,9 @@ try {
     Copy-Item (Join-Path $PSScriptRoot 'AndroidManifest.xml') $work
     Copy-Item (Join-Path $PSScriptRoot 'res') $work -Recurse
     Copy-Item (Join-Path $PSScriptRoot 'src') $work -Recurse
-    New-Item -ItemType Directory -Path (Join-Path $work 'assets') | Out-Null
-    Copy-Item (Join-Path $repoRoot 'ui') (Join-Path $work 'assets\www') -Recurse
+    $webAssets = Join-Path $work 'assets\www'
+    New-Item -ItemType Directory -Path $webAssets -Force | Out-Null
+    Copy-Item (Join-Path $repoRoot 'ui\*') $webAssets -Recurse -Force
 
     Invoke-Native "$($buildTools.FullName)\aapt2.exe" @(
         'compile', '--dir', (Join-Path $work 'res'), '-o', (Join-Path $work 'compiled.zip')
@@ -70,6 +73,31 @@ try {
         '--auto-add-overlay',
         (Join-Path $work 'compiled.zip')
     ) 'aapt2 link'
+
+    # aapt2 on Windows can write backslashes into APK asset entry names.
+    # Android's AssetManager expects forward-slash paths such as www/index.html.
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $unsignedApk = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $work 'unsigned.apk'))
+    $normalizedApk = Join-Path $work 'normalized.apk'
+    $normalizedStream = [System.IO.File]::Create($normalizedApk)
+    $normalizedZip = [System.IO.Compression.ZipArchive]::new(
+        $normalizedStream, [System.IO.Compression.ZipArchiveMode]::Create
+    )
+    try {
+        $normalizedNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($entry in $unsignedApk.Entries) {
+            $entryName = $entry.FullName.Replace('\', '/')
+            if (-not $normalizedNames.Add($entryName)) { throw "Duplicate APK entry after path normalization: $entryName" }
+            $newEntry = $normalizedZip.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+            $inputStream = $entry.Open()
+            $outputStream = $newEntry.Open()
+            try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose(); $inputStream.Dispose() }
+        }
+    } finally {
+        $normalizedZip.Dispose()
+        $unsignedApk.Dispose()
+    }
 
     $sources = @(Get-ChildItem (Join-Path $work 'src') -Recurse -Filter *.java | ForEach-Object { $_.FullName })
     $sources += Join-Path $work 'gen\com\mexplayer\app\R.java'
@@ -90,9 +118,7 @@ try {
     Invoke-Native "$($buildTools.FullName)\d8.bat" $d8Args 'd8'
 
     $withDex = Join-Path $work 'withdex.apk'
-    Copy-Item (Join-Path $work 'unsigned.apk') $withDex
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Copy-Item $normalizedApk $withDex
     $zip = [System.IO.Compression.ZipFile]::Open($withDex, [System.IO.Compression.ZipArchiveMode]::Update)
     try {
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
@@ -118,6 +144,14 @@ try {
     Invoke-Native "$($buildTools.FullName)\apksigner.bat" @(
         'verify', '--verbose', '--print-certs', (Join-Path $work 'signed.apk')
     ) 'apksigner verify'
+
+    $signedApk = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $work 'signed.apk'))
+    try {
+        if (-not $signedApk.GetEntry('assets/www/index.html')) {
+            $assetEntries = ($signedApk.Entries | Where-Object FullName -Like 'assets/*' | Select-Object -First 12 -ExpandProperty FullName) -join ', '
+            throw "APK is missing assets/www/index.html; found: $assetEntries"
+        }
+    } finally { $signedApk.Dispose() }
 
     Copy-Item (Join-Path $work 'signed.apk') $Output -Force
     $hash = (Get-FileHash $Output -Algorithm SHA256).Hash
