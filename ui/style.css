@@ -4472,6 +4472,10 @@ body.android-app .main-content {
   overscroll-behavior-y: contain;
 }
 
+body.android-app #keyboardShortcutsCard {
+  display: none !important;
+}
+
 body.android-app .track-row {
   content-visibility: auto;
   contain-intrinsic-size: 60px;

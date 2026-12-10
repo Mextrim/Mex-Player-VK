@@ -1096,7 +1096,7 @@
           </div>
         </div>
 
-        <div class="hero-banner">
+        <div class="hero-banner" id="keyboardShortcutsCard">
           <h3 style="font-size:16px;margin-bottom:8px"><i class="fa-solid fa-keyboard" style="color:var(--accent);margin-right:8px"></i> Горячие клавиши плеера</h3>
           <p class="hero-desc" style="line-height:1.8">
             <b>Пробел</b> — Воспроизведение / Пауза<br>
@@ -1314,6 +1314,31 @@
             <span>Поделиться</span>
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Legacy Android update instructions -->
+  <div class="modal-overlay" id="legacyAndroidUpdateModal" onclick="closeModalOnBackdrop(event, 'legacyAndroidUpdateModal')">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-triangle-exclamation" style="margin-right:8px;color:#f59e0b"></i> Требуется переустановка</h3>
+        <button class="modal-close" onclick="closeModal('legacyAndroidUpdateModal')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <p style="font-size:13px;color:var(--text-secondary);line-height:1.55;margin-bottom:12px">
+        Эта версия Mex Player подписана новым ключом. Android не разрешает установить её поверх версии до 1.9.6.
+      </p>
+      <ol style="font-size:13px;color:var(--text-secondary);line-height:1.65;padding-left:22px;margin:0 0 14px">
+        <li>Удалите старый Mex Player в настройках телефона.</li>
+        <li>Скачайте свежий APK по кнопке ниже и откройте его из папки «Загрузки».</li>
+        <li>Если Android спросит, разрешите установку приложений для браузера или файлового менеджера.</li>
+      </ol>
+      <p style="font-size:12px;color:var(--text-muted);line-height:1.5;margin-bottom:16px">
+        При удалении очистится офлайн-кэш и потребуется снова войти в VK. Скачанные MP3 в папке Download/Mex Player останутся.
+      </p>
+      <div style="display:flex;gap:10px">
+        <button class="btn-ghost" style="flex:1;justify-content:center" onclick="closeModal('legacyAndroidUpdateModal')">Позже</button>
+        <button class="btn-primary" style="flex:1;justify-content:center" onclick="openLatestAndroidApk()"><i class="fa-solid fa-download"></i> Открыть загрузку</button>
       </div>
     </div>
   </div>

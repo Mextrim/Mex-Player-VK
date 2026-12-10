@@ -4525,6 +4525,7 @@ function disconnectVk() {
 
 // Keyboard Shortcuts
 window.addEventListener('keydown', (e) => {
+  if (window.MexAndroid || document.body.classList.contains('android-app')) return;
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
 
   if (e.code === 'Space') {
@@ -5059,18 +5060,27 @@ async function checkForAppUpdates(manual = false) {
 
     latestUpdateInfo = data;
     if (data.has_update && data.download_url) {
+      const needsLegacyReinstall = window.MexAndroid && isVersionOlderThan(data.current_version, '1.9.6');
       if (statusEl) {
-        statusEl.textContent = `Доступна новая версия v${data.latest_version} (текущая v${data.current_version}).`;
+        statusEl.textContent = needsLegacyReinstall
+          ? `Для перехода с v${data.current_version} нужно удалить старое приложение и установить APK заново.`
+          : `Доступна новая версия v${data.latest_version} (текущая v${data.current_version}).`;
       }
       if (btnInstall) {
         btnInstall.style.display = 'inline-flex';
-        btnInstall.innerHTML = `<i class="fa-solid fa-download"></i> Обновить до v${data.latest_version}`;
+        btnInstall.innerHTML = needsLegacyReinstall
+          ? `<i class="fa-solid fa-circle-info"></i> Как установить v${data.latest_version}`
+          : `<i class="fa-solid fa-download"></i> Обновить до v${data.latest_version}`;
       }
       const banner = document.getElementById('updateBanner');
       const bTitle = document.getElementById('updateBannerTitle');
       const bSub = document.getElementById('updateBannerSub');
-      if (bTitle) bTitle.textContent = `Доступно обновление v${data.latest_version}`;
-      if (bSub) bSub.textContent = window.MexAndroid
+      if (bTitle) bTitle.textContent = needsLegacyReinstall
+        ? `Переустановка Mex Player v${data.latest_version}`
+        : `Доступно обновление v${data.latest_version}`;
+      if (bSub) bSub.textContent = needsLegacyReinstall
+        ? 'Сначала удалите старую версию — ключ подписи изменился.'
+        : window.MexAndroid
         ? 'Нажмите «Обновить» для загрузки и установки нового APK'
         : 'Нажмите «Обновить» — плеер скачает новую версию и перезапустится';
       if (banner) banner.style.display = 'flex';
@@ -5106,6 +5116,11 @@ async function installAppUpdate() {
   const dlUrl = latestUpdateInfo.download_url;
   const ver = latestUpdateInfo.latest_version || '';
 
+  if (window.MexAndroid && isVersionOlderThan(latestUpdateInfo.current_version, '1.9.6')) {
+    openModal('legacyAndroidUpdateModal');
+    return;
+  }
+
   if (window.MexAndroid && window.MexAndroid.installApkUpdate) {
     showToast(`Загружаем обновление v${ver}...`, 'fa-solid fa-cloud-arrow-down');
     dismissUpdateBanner();
@@ -5137,6 +5152,28 @@ async function installAppUpdate() {
     if (btnInstall) { btnInstall.disabled = false; btnInstall.innerHTML = `<i class="fa-solid fa-download"></i> Обновить до v${ver}`; }
     if (btnBanner) { btnBanner.disabled = false; btnBanner.textContent = 'Обновить'; }
     showToast('Не удалось автообновить — откройте релиз на GitHub', 'fa-solid fa-triangle-exclamation');
+  }
+}
+
+function isVersionOlderThan(version, minimum) {
+  const parse = (value) => String(value || '').split('.').map(part => parseInt(part, 10) || 0);
+  const current = parse(version);
+  const required = parse(minimum);
+  for (let i = 0; i < Math.max(current.length, required.length); i++) {
+    const a = current[i] || 0;
+    const b = required[i] || 0;
+    if (a !== b) return a < b;
+  }
+  return false;
+}
+
+function openLatestAndroidApk() {
+  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer.apk';
+  closeModal('legacyAndroidUpdateModal');
+  if (window.MexAndroid && window.MexAndroid.openExternalUrl) {
+    window.MexAndroid.openExternalUrl(url);
+  } else {
+    window.open(url, '_blank', 'noopener');
   }
 }
 

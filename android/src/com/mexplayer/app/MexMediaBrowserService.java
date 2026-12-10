@@ -61,7 +61,7 @@ public class MexMediaBrowserService extends MediaBrowserService {
     private MediaSession mediaSession;
     private MediaPlayer mediaPlayer;
     private AudioManager audioManager;
-    private AudioFocusRequest focusRequest;
+    private Object focusRequest;
     private PowerManager.WakeLock wakeLock;
     private NoisyReceiver noisyReceiver;
     private boolean noisyRegistered = false;
@@ -420,16 +420,24 @@ public class MexMediaBrowserService extends MediaBrowserService {
     private void requestAudioFocus() {
         if (audioManager == null) return;
         if (Build.VERSION.SDK_INT >= 26) {
-            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            focusRequest = Api26AudioFocus.request(this, audioManager);
+        } else {
+            audioManager.requestAudioFocus(new FocusChangeListener(this), AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        }
+    }
+
+    // Keep API 26 types in a lazily loaded class so Android 5/6 can load this service.
+    private static final class Api26AudioFocus {
+        static Object request(MexMediaBrowserService service, AudioManager manager) {
+            AudioFocusRequest request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build())
-                .setOnAudioFocusChangeListener(new FocusChangeListener(this))
+                .setOnAudioFocusChangeListener(new FocusChangeListener(service))
                 .build();
-            audioManager.requestAudioFocus(focusRequest);
-        } else {
-            audioManager.requestAudioFocus(new FocusChangeListener(this), AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            manager.requestAudioFocus(request);
+            return request;
         }
     }
 

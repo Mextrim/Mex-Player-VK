@@ -112,7 +112,7 @@ try {
     $classFiles = @(Get-ChildItem (Join-Path $work 'classes') -Recurse -Filter *.class | ForEach-Object { $_.FullName })
     New-Item -ItemType Directory -Path (Join-Path $work 'dex') | Out-Null
     $d8Args = @(
-        '--lib', $androidJar, '--min-api', '24',
+        '--lib', $androidJar, '--min-api', '21',
         '--output', (Join-Path $work 'dex')
     ) + $classFiles
     Invoke-Native "$($buildTools.FullName)\d8.bat" $d8Args 'd8'
@@ -134,6 +134,9 @@ try {
     ) 'zipalign'
     Invoke-Native "$($buildTools.FullName)\apksigner.bat" @(
         'sign',
+        '--v1-signing-enabled', 'true',
+        '--v2-signing-enabled', 'true',
+        '--v3-signing-enabled', 'true',
         '--ks', $ksPath,
         '--ks-key-alias', $props['keyAlias'],
         '--ks-pass', ('pass:' + $props['storePassword']),
