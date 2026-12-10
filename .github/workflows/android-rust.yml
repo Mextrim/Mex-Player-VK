@@ -44,7 +44,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apk="rust-android/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk"
+          apk="rust-android/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk"
           aligned="${RUNNER_TEMP}/mexplayer-aligned.apk"
           out="${RUNNER_TEMP}/MexPlayer-Android-v0.0.1.apk"
           build_tools="${ANDROID_HOME}/build-tools/37.0.0"

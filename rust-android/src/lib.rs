@@ -98,7 +98,7 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
     }
 
     if path.starts_with("/api/") {
-        let (status, content_type, response) = api_response(method, path, &body);
+        let (status, content_type, response) = api_response(method, path, raw_path, &body);
         return write_response(&mut stream, status, content_type, response.as_bytes());
     }
 
@@ -115,8 +115,21 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
     }
 }
 
-fn api_response(method: &str, path: &str, body: &[u8]) -> (u16, &'static str, String) {
+fn api_response(
+    method: &str,
+    path: &str,
+    raw_path: &str,
+    body: &[u8],
+) -> (u16, &'static str, String) {
     let json_type = "application/json; charset=utf-8";
+    let query: std::collections::HashMap<String, String> = raw_path
+        .split_once('?')
+        .map(|(_, q)| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .into_owned()
+                .collect()
+        })
+        .unwrap_or_default();
     match path {
         "/api/health" => (200, json_type, r#"{"ok":true,"version":"0.0.1","platform":"android-rust"}"#.into()),
         "/api/current" => (200, json_type, current().lock().unwrap().to_string()),
@@ -131,6 +144,7 @@ fn api_response(method: &str, path: &str, body: &[u8]) -> (u16, &'static str, St
                 *session().lock().unwrap() = value.clone();
                 let path = std::env::temp_dir().join("mexplayer-session.json");
                 let _ = fs::write(path, value.to_string());
+                thread::spawn(refresh_vk_data);
             }
             (200, json_type, r#"{"status":"ok"}"#.into())
         }
@@ -141,9 +155,224 @@ fn api_response(method: &str, path: &str, body: &[u8]) -> (u16, &'static str, St
             (200, json_type, r#"{"status":"ok"}"#.into())
         }
         "/api/local_music" => (200, json_type, "[]".into()),
-        "/api/check_update" => (200, json_type, r#"{"update_available":false,"version":"0.0.1"}"#.into()),
-        "/api/fetch_vk_tracks" => (200, json_type, r#"{"status":"ok"}"#.into()),
+        "/api/check_update" => (200, json_type, r#"{"ok":true,"platform":"android","current_version":"0.0.1","latest_version":"0.0.1","has_update":false}"#.into()),
+        "/api/fetch_vk_tracks" => { thread::spawn(refresh_vk_data); (200, json_type, r#"{"status":"ok"}"#.into()) },
+        "/api/vk_search" => (200, json_type, vk_search(query.get("q").map(String::as_str).unwrap_or(""))),
+        "/api/vk_charts" => (200, json_type, vk_charts(query.get("kind").map(String::as_str).unwrap_or("top100"))),
+        "/api/vk_playlists" => (200, json_type, vk_playlists()),
+        "/api/vk_playlist_tracks" => (200, json_type, vk_playlist_tracks(&query)),
+        "/api/vk_add" if method == "POST" => (200, json_type, vk_add(body)),
         _ => (503, json_type, r#"{"status":"unavailable","message":"This feature is being ported to the Rust Android edition."}"#.into()),
+    }
+}
+
+fn vk_token() -> String {
+    session()
+        .lock()
+        .unwrap()
+        .get("token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned()
+}
+
+fn vk_api_call(method: &str, params: &[(&str, String)]) -> Option<serde_json::Value> {
+    let mut owned = params.to_vec();
+    owned.push(("access_token", vk_token()));
+    owned.push(("v", "5.131".into()));
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    for (key, value) in owned {
+        serializer.append_pair(key, &value);
+    }
+    let query = serializer.finish();
+    let user_agents = [
+        "Marusia/1.76.1 (Android 14; ru)",
+        "KateMobileAndroid/108-542 (Android 13; SDK 33; arm64-v8a; ru)",
+    ];
+    let mut fallback = None;
+    for host in ["https://api.vk.com/method/", "https://api.vk.ru/method/"] {
+        let mut reachable = false;
+        for ua in user_agents {
+            let url = format!("{host}{method}?{query}");
+            if let Ok(response) = ureq::get(&url).header("User-Agent", ua).call() {
+                reachable = true;
+                if let Ok(text) = response.into_body().read_to_string() {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                        if value.get("response").is_some() {
+                            return Some(value);
+                        }
+                        if fallback.is_none() {
+                            fallback = Some(value);
+                        }
+                    }
+                }
+            }
+        }
+        if reachable && fallback.is_some() {
+            return fallback;
+        }
+    }
+    fallback
+}
+
+fn audio_items(root: &serde_json::Value) -> Vec<serde_json::Value> {
+    let response = &root["response"];
+    let items = response.as_array().or_else(|| response["items"].as_array());
+    items.into_iter().flatten().filter_map(|item| {
+        let url = item["url"].as_str().unwrap_or_default();
+        if url.is_empty() { return None; }
+        let thumb = &item["album"]["thumb"];
+        let cover = ["photo_300", "photo_270", "photo_135"].iter()
+            .find_map(|k| thumb[*k].as_str().filter(|v| !v.is_empty())).unwrap_or("");
+        let id = item["id"].as_i64().unwrap_or(0);
+        let owner_id = item["owner_id"].as_i64().unwrap_or(0);
+        Some(serde_json::json!({
+            "id":id,"owner_id":owner_id,"title":item["title"].as_str().unwrap_or("Без названия"),
+            "artist":item["artist"].as_str().unwrap_or("Неизвестный"),
+            "duration":item["duration"].as_u64().unwrap_or(0),"url":url,"src":url,
+            "album":item["album"]["title"].as_str().unwrap_or("VK Музыка"),"cover":cover
+        }))
+    }).collect()
+}
+
+fn tracks_response(method: &str, params: &[(&str, String)]) -> String {
+    match vk_api_call(method, params) {
+        Some(root) => serde_json::json!({"ok":true,"tracks":audio_items(&root)}).to_string(),
+        None if vk_token().is_empty() => r#"{"ok":false,"error":"no_token","tracks":[]}"#.into(),
+        None => r#"{"ok":false,"error":"network","tracks":[]}"#.into(),
+    }
+}
+
+fn vk_search(term: &str) -> String {
+    if term.trim().is_empty() {
+        return r#"{"ok":true,"tracks":[]}"#.into();
+    }
+    tracks_response(
+        "audio.search",
+        &[
+            ("q", term.trim().into()),
+            ("count", "60".into()),
+            ("auto_complete", "1".into()),
+        ],
+    )
+}
+
+fn vk_charts(kind: &str) -> String {
+    let (method, mut params) = ("audio.getPopular", vec![("count", "100".to_owned())]);
+    let method = if kind == "new" {
+        "audio.getRecommendations"
+    } else {
+        method
+    };
+    if kind == "sng" {
+        params.extend([("only_eng", "0".into()), ("genre_id", "1".into())]);
+    }
+    if kind == "popular" {
+        params.push(("only_eng", "1".into()));
+    }
+    tracks_response(method, &params)
+}
+
+fn vk_playlists() -> String {
+    let token = vk_token();
+    if token.is_empty() {
+        return r#"{"ok":false,"error":"no_token","playlists":[]}"#.into();
+    }
+    let user = session()
+        .lock()
+        .unwrap()
+        .get("user_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let mut params = vec![("count", "50".to_owned()), ("extended", "1".to_owned())];
+    if !user.is_empty() {
+        params.push(("owner_id", user));
+    }
+    let Some(root) = vk_api_call("audio.getPlaylists", &params) else {
+        return r#"{"ok":false,"error":"network","playlists":[]}"#.into();
+    };
+    let playlists: Vec<_> = root["response"]["items"].as_array().into_iter().flatten().map(|item| {
+        let photo = &item["photo"];
+        let cover = ["photo_300", "photo_600", "photo_270"].iter().find_map(|key| photo[*key].as_str().filter(|v| !v.is_empty())).unwrap_or("");
+        serde_json::json!({"id":item["id"],"owner_id":item["owner_id"],"access_key":item["access_key"],"title":item["title"],"artist":"","count":item["count"],"year":item["year"],"is_album":item["type"].as_i64()==Some(1),"cover":cover})
+    }).collect();
+    serde_json::json!({"ok":true,"playlists":playlists}).to_string()
+}
+
+fn vk_playlist_tracks(query: &std::collections::HashMap<String, String>) -> String {
+    let mut params = vec![("count", "200".to_owned())];
+    for key in ["owner_id", "album_id", "access_key"] {
+        if let Some(value) = query.get(key).filter(|v| !v.is_empty()) {
+            params.push((key, value.clone()));
+        }
+    }
+    tracks_response("audio.get", &params)
+}
+
+fn vk_add(body: &[u8]) -> String {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return r#"{"ok":false,"error":"bad_json"}"#.into();
+    };
+    let owner = value["owner_id"].as_i64().unwrap_or(0);
+    let audio = value["audio_id"].as_i64().unwrap_or(0);
+    if owner == 0 || audio == 0 {
+        return r#"{"ok":false,"error":"bad_args"}"#.into();
+    }
+    match vk_api_call(
+        "audio.add",
+        &[
+            ("owner_id", owner.to_string()),
+            ("audio_id", audio.to_string()),
+        ],
+    ) {
+        Some(root) if root.get("response").is_some() => {
+            serde_json::json!({"ok":true,"new_id":root["response"]}).to_string()
+        }
+        Some(root) => {
+            serde_json::json!({"ok":false,"error":"vk_error","details":root["error"]}).to_string()
+        }
+        None if vk_token().is_empty() => r#"{"ok":false,"error":"no_token"}"#.into(),
+        None => r#"{"ok":false,"error":"network"}"#.into(),
+    }
+}
+
+fn refresh_vk_data() {
+    let token = vk_token();
+    if token.is_empty() {
+        return;
+    }
+    if let Some(root) = vk_api_call("users.get", &[("fields", "photo_100".into())]) {
+        if let Some(user) = root["response"].as_array().and_then(|a| a.first()) {
+            let mut state = session().lock().unwrap();
+            if let Some(obj) = state.as_object_mut() {
+                let first = user["first_name"].as_str().unwrap_or("");
+                let last = user["last_name"].as_str().unwrap_or("");
+                obj.insert("user_id".into(), user["id"].clone());
+                obj.insert("first_name".into(), first.into());
+                obj.insert("last_name".into(), last.into());
+                obj.insert("full_name".into(), format!("{first} {last}").trim().into());
+                obj.insert("photo_100".into(), user["photo_100"].clone());
+                let _ = fs::write(
+                    std::env::temp_dir().join("mexplayer-session.json"),
+                    state.to_string(),
+                );
+            }
+        }
+    }
+    if let Some(root) = vk_api_call("audio.get", &[("count", "1000".into())]) {
+        let tracks = audio_items(&root);
+        if !tracks.is_empty() {
+            let mut state = session().lock().unwrap();
+            if let Some(obj) = state.as_object_mut() {
+                obj.insert("tracks".into(), tracks.into());
+            }
+            let _ = fs::write(
+                std::env::temp_dir().join("mexplayer-session.json"),
+                state.to_string(),
+            );
+        }
     }
 }
 
