@@ -100,7 +100,7 @@ try {
     }
 
     $sources = @(Get-ChildItem (Join-Path $work 'src') -Recurse -Filter *.java | ForEach-Object { $_.FullName })
-    $sources += Join-Path $work 'gen\com\mexplayer\app\R.java'
+    $sources += Join-Path $work 'gen\com\mexplayer\app\v2\R.java'
     New-Item -ItemType Directory -Path (Join-Path $work 'classes') | Out-Null
     $javacArgs = @(
         '-encoding', 'UTF-8', '-source', '8', '-target', '8',

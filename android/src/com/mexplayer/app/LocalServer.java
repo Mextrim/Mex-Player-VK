@@ -1,4 +1,4 @@
-package com.mexplayer.app;
+package com.mexplayer.app.v2;
 
 import android.content.ContentUris;
 import android.content.ContentValues;
@@ -43,8 +43,8 @@ import java.util.zip.GZIPInputStream;
 import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
-    public static final int PORT = 37456;
-    public static final String APP_VERSION = "1.10.0";
+    public static final int PORT = 37457;
+    public static final String APP_VERSION = "2.0.0";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",

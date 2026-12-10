@@ -2,6 +2,10 @@
  * Mex Player - Core Frontend & Audio Engine
  */
 
+const LOCAL_API_BASE = window.MexAndroid && window.MexAndroid.getApiBaseUrl
+  ? String(window.MexAndroid.getApiBaseUrl())
+  : 'http://127.0.0.1:37456';
+
 // --- Global State ---
 let currentTrack = null;
 let currentPlaylist = [];
@@ -1806,7 +1810,7 @@ function syncTrackState(playingOverride = null, force = false) {
 
   if (window.desktopAPI) {
     try {
-      fetch('http://127.0.0.1:37456/api/set_track', {
+      fetch(`${LOCAL_API_BASE}/api/set_track`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -2220,7 +2224,7 @@ function toEqPlayableSrc(src) {
   if (!s.startsWith('http://') && !s.startsWith('https://')) return s;
   if (s.startsWith('http://127.0.0.1:') || s.startsWith('http://localhost:')) return s;
   if (s.includes('.m3u8')) return s;
-  return `http://127.0.0.1:37456/api/audio_proxy?url=${encodeURIComponent(s)}`;
+  return `${LOCAL_API_BASE}/api/audio_proxy?url=${encodeURIComponent(s)}`;
 }
 
 function initAudioNodes() {
@@ -2945,8 +2949,8 @@ function updateObsWidgetUrl() {
     (showProgress === '0' ? '&progress=0' : '') +
     (showEq === '0' ? '&eq=0' : '');
 
-  const url = `http://localhost:37456/widget?${query}`;
-  const previewUrl = `http://127.0.0.1:37456/widget?${query}`;
+  const url = `${LOCAL_API_BASE}/widget?${query}`;
+  const previewUrl = `${LOCAL_API_BASE}/widget?${query}`;
 
   const input = document.getElementById('obsUrlInput');
   if (input) input.value = url;
@@ -3049,7 +3053,7 @@ function loadObsPreviewInline(token) {
       if (token !== st.token) return;
       const patched = html
         .replace('window.location.search', JSON.stringify('?' + st.query))
-        .replace('<head>', '<head><base href="http://127.0.0.1:37456/">');
+        .replace('<head>', `<head><base href="${LOCAL_API_BASE}/">`);
       iframe.removeAttribute('src');
       iframe.srcdoc = patched;
     })
@@ -3057,7 +3061,7 @@ function loadObsPreviewInline(token) {
 }
 
 function reportObsPreviewFailure() {
-  fetch('http://127.0.0.1:37456/api/health', { cache: 'no-store' })
+  fetch(`${LOCAL_API_BASE}/api/health`, { cache: 'no-store' })
     .then(r => (r.ok ? 'ok' : 'bad'))
     .catch(() => 'down')
     .then(state => {
@@ -3176,7 +3180,7 @@ async function loadVkCharts(kind = currentChartKind, forceRefresh = false, retry
   if (fullList && !fullList.children.length) fullList.innerHTML = loadingHtml;
 
   try {
-    const res = await fetch(`http://127.0.0.1:37456/api/vk_charts?kind=${encodeURIComponent(kind)}`, { cache: 'no-store' });
+    const res = await fetch(`${LOCAL_API_BASE}/api/vk_charts?kind=${encodeURIComponent(kind)}`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (data && data.ok && Array.isArray(data.tracks) && data.tracks.length > 0) {
@@ -3238,7 +3242,7 @@ async function addToVkPage(e, track, btnEl) {
   }
 
   try {
-    const res = await fetch('http://127.0.0.1:37456/api/vk_add', {
+    const res = await fetch(`${LOCAL_API_BASE}/api/vk_add`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3313,7 +3317,7 @@ async function runVkSearch(query, retryCount = 0) {
   }
 
   try {
-    const res = await fetch(`http://127.0.0.1:37456/api/vk_search?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
+    const res = await fetch(`${LOCAL_API_BASE}/api/vk_search?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (seq !== vkSearchSeq) return; // stale response
@@ -3532,7 +3536,7 @@ function formatBytesMb(bytes) {
 async function loadCachedTracks(rerender = true) {
   if (!window.MexAndroid && !document.body.classList.contains('android-app')) return;
   try {
-    const resp = await fetch('http://127.0.0.1:37456/api/cache/list');
+    const resp = await fetch(`${LOCAL_API_BASE}/api/cache/list`);
     const data = await resp.json();
     if (!data || !data.ok) return;
     cachedTracksMap.clear();
@@ -3576,7 +3580,7 @@ async function toggleCacheTrack(e, track, btnEl) {
         btnEl.disabled = true;
         btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
       }
-      const resp = await fetch('http://127.0.0.1:37456/api/cache/delete', {
+      const resp = await fetch(`${LOCAL_API_BASE}/api/cache/delete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key })
@@ -3606,7 +3610,7 @@ async function toggleCacheTrack(e, track, btnEl) {
       btnEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
     }
     showToast(`Кэшируем: ${track.title}...`, 'fa-solid fa-cloud-arrow-down');
-    const resp = await fetch('http://127.0.0.1:37456/api/cache/save', {
+    const resp = await fetch(`${LOCAL_API_BASE}/api/cache/save`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3659,7 +3663,7 @@ async function toggleCacheAllVk() {
     if (btn) btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${done}/${total}`;
     try {
       const key = getTrackCacheKey(track);
-      const resp = await fetch('http://127.0.0.1:37456/api/cache/save', {
+      const resp = await fetch(`${LOCAL_API_BASE}/api/cache/save`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -3698,7 +3702,7 @@ async function clearAudioCache() {
     return;
   }
   try {
-    await fetch('http://127.0.0.1:37456/api/cache/clear', { method: 'POST' });
+    await fetch(`${LOCAL_API_BASE}/api/cache/clear`, { method: 'POST' });
     cachedTracksMap.clear();
     cachedTracksList = [];
     await loadCachedTracks(true);
@@ -3709,7 +3713,7 @@ async function clearAudioCache() {
 }
 
 function openDownloadsFolder() {
-  fetch('http://127.0.0.1:37456/api/open_downloads_dir', { method: 'POST' }).catch(() => {});
+  fetch(`${LOCAL_API_BASE}/api/open_downloads_dir`, { method: 'POST' }).catch(() => {});
 }
 
 let dlPillHideTimer = null;
@@ -3895,7 +3899,7 @@ async function processDownloadQueue() {
   showDownloadJobStatus(job);
 
   try {
-    const resp = await fetch('http://127.0.0.1:37456/api/download_mp3', {
+    const resp = await fetch(`${LOCAL_API_BASE}/api/download_mp3`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3987,7 +3991,7 @@ function downloadCurrentTrack() {
 function scanLocalMusic() {
   ipcSend('get_local_music');
   showToast("Сканируем папку «Музыка»...", "fa-solid fa-arrows-rotate");
-  fetch('http://127.0.0.1:37456/api/local_music')
+  fetch(`${LOCAL_API_BASE}/api/local_music`)
     .then(r => r.json())
     .then(data => {
       if (data && data.tracks) {
@@ -4126,7 +4130,7 @@ async function loadVkPlaylists(force = false) {
     return;
   }
   try {
-    const resp = await fetch('http://127.0.0.1:37456/api/vk_playlists');
+    const resp = await fetch(`${LOCAL_API_BASE}/api/vk_playlists`);
     const data = await resp.json();
     if (!data || !data.ok) return;
     vkPlaylistsList = Array.isArray(data.playlists) ? data.playlists : [];
@@ -4248,7 +4252,7 @@ async function openVkPlaylist(pl, autoPlay = false) {
     listEl.innerHTML = '<div style="text-align:center;padding:36px;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin" style="margin-right:8px"></i>Загружаем треки альбома...</div>';
   }
   try {
-    const url = `http://127.0.0.1:37456/api/vk_playlist_tracks?owner_id=${encodeURIComponent(pl.owner_id)}&album_id=${encodeURIComponent(pl.id)}&access_key=${encodeURIComponent(pl.access_key || '')}`;
+    const url = `${LOCAL_API_BASE}/api/vk_playlist_tracks?owner_id=${encodeURIComponent(pl.owner_id)}&album_id=${encodeURIComponent(pl.id)}&access_key=${encodeURIComponent(pl.access_key || '')}`;
     const resp = await fetch(url);
     const data = await resp.json();
     if (reqSeq !== vkPlaylistReqSeq) return;
@@ -4306,7 +4310,7 @@ function syncVkMusic() {
   }
   showToast("Запрашиваем аудиозаписи и альбомы из VK...", "fa-solid fa-arrows-rotate");
   ipcSend('fetch_vk_tracks');
-  fetch('http://127.0.0.1:37456/api/fetch_vk_tracks', { method: 'POST' }).then(() => {
+  fetch(`${LOCAL_API_BASE}/api/fetch_vk_tracks`, { method: 'POST' }).then(() => {
     setTimeout(loadSavedSession, 2000);
     setTimeout(() => loadVkPlaylists(true), 2200);
   }).catch(() => {});
@@ -4498,7 +4502,7 @@ function saveVkToken() {
 
   // Persist vk_session.json & vk_token.txt and fetch VK profile & tracks
   ipcSend('save_token', { token: val, user_id: userId });
-  fetch('http://127.0.0.1:37456/api/save_token', {
+  fetch(`${LOCAL_API_BASE}/api/save_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token: val, user_id: userId })
@@ -4518,7 +4522,7 @@ function disconnectVk() {
   if (confirm("Вы уверены, что хотите отключить токен VK?")) {
     applySession(null);
     ipcSend('disconnect_vk');
-    fetch('http://127.0.0.1:37456/api/disconnect_vk', { method: 'POST' }).catch(() => {});
+    fetch(`${LOCAL_API_BASE}/api/disconnect_vk`, { method: 'POST' }).catch(() => {});
     showToast("Аккаунт VK отключен", "fa-solid fa-circle-info");
   }
 }
@@ -4567,7 +4571,7 @@ window.addEventListener('keydown', (e) => {
 // Discord Rich Presence & Async Session Loading
 async function loadSavedSession() {
   try {
-    const res = await fetch('http://127.0.0.1:37456/api/session');
+    const res = await fetch(`${LOCAL_API_BASE}/api/session`);
     if (res.ok) {
       const data = await res.json();
       if (data && (data.token || data.connected)) {
@@ -4959,7 +4963,7 @@ function initApp() {
 
       if (!window.MexAndroid && !document.body.classList.contains('android-app')) {
         const syncDiscordStatus = () => {
-          fetch('http://127.0.0.1:37456/api/discord')
+          fetch(`${LOCAL_API_BASE}/api/discord`)
             .then(r => r.json())
             .then(d => {
               if (typeof window.onDiscordStatus === 'function') {
@@ -5042,7 +5046,7 @@ async function checkForAppUpdates(manual = false) {
   }
 
   try {
-    const res = await fetch('http://127.0.0.1:37456/api/check_update', { cache: 'no-store' });
+    const res = await fetch(`${LOCAL_API_BASE}/api/check_update`, { cache: 'no-store' });
     const data = await res.json();
     if (data && data.current_version) {
       const vTxt = `v${data.current_version}`;
@@ -5136,7 +5140,7 @@ async function installAppUpdate() {
   showToast(`Скачиваем Mex Player v${ver} с GitHub...`, 'fa-solid fa-cloud-arrow-down');
 
   try {
-    const res = await fetch('http://127.0.0.1:37456/api/install_update', {
+    const res = await fetch(`${LOCAL_API_BASE}/api/install_update`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ download_url: dlUrl })
@@ -5168,7 +5172,7 @@ function isVersionOlderThan(version, minimum) {
 }
 
 function openLatestAndroidApk() {
-  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.10.0.apk';
+  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v2.0.0.apk';
   closeModal('legacyAndroidUpdateModal');
   if (window.MexAndroid && window.MexAndroid.openExternalUrl) {
     window.MexAndroid.openExternalUrl(url);

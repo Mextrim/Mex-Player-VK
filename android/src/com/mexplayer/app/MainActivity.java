@@ -1,4 +1,4 @@
-package com.mexplayer.app;
+package com.mexplayer.app.v2;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -561,6 +561,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openExternalUrl(String url) {
             activity.runOnUiThread(new OpenExtRunnable(activity, url));
+        }
+
+        @JavascriptInterface
+        public String getApiBaseUrl() {
+            return "http://127.0.0.1:" + LocalServer.PORT;
         }
 
         @JavascriptInterface

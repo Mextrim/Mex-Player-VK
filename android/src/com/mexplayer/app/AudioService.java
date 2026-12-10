@@ -1,4 +1,4 @@
-package com.mexplayer.app;
+package com.mexplayer.app.v2;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -37,11 +37,11 @@ public class AudioService extends Service {
     public static final String EXTRA_PLAYING = "playing";
     public static final String EXTRA_RADIO = "radio";
 
-    public static final String ACTION_PREV = "com.mexplayer.app.ACTION_PREV";
-    public static final String ACTION_TOGGLE = "com.mexplayer.app.ACTION_TOGGLE";
-    public static final String ACTION_NEXT = "com.mexplayer.app.ACTION_NEXT";
-    public static final String ACTION_STOP = "com.mexplayer.app.ACTION_STOP";
-    public static final String ACTION_MEDIA_CMD = "com.mexplayer.app.MEDIA_CMD";
+    public static final String ACTION_PREV = "com.mexplayer.app.v2.ACTION_PREV";
+    public static final String ACTION_TOGGLE = "com.mexplayer.app.v2.ACTION_TOGGLE";
+    public static final String ACTION_NEXT = "com.mexplayer.app.v2.ACTION_NEXT";
+    public static final String ACTION_STOP = "com.mexplayer.app.v2.ACTION_STOP";
+    public static final String ACTION_MEDIA_CMD = "com.mexplayer.app.v2.MEDIA_CMD";
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
