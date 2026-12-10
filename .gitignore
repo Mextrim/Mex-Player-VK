@@ -6,4 +6,5 @@ discord_config.json
 current_track.txt
 *.idsig
 *.jks
+!android/signing/mexplayer-release.jks
 *.log

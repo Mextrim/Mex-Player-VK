@@ -9,13 +9,13 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 
 [![Release](https://img.shields.io/github/v/release/Mextrim/Mex-Player-VK?style=for-the-badge&color=2787F5&label=Релиз)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-VKPlayer.exe%20(3.7%20MB)-00D4FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
-[![Android](https://img.shields.io/badge/Android-MexPlayer.apk%20(1.5%20MB)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
+[![Android](https://img.shields.io/badge/Android-MexPlayer.apk%20(1.7%20MB)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
 [![Android Auto](https://img.shields.io/badge/Android%20Auto-Поддерживается-7C3AED?style=for-the-badge&logo=androidauto&logoColor=white)](#-android--android-auto)
 
 <br/>
 
 [⬇️ Скачать для Windows (EXE)](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/VKPlayer.exe) &nbsp;•&nbsp;
-[📱 Скачать для Android (APK v1.9.5)](https://github.com/Mextrim/Mex-Player-VK/releases/download/v1.9.5/MexPlayer.apk) &nbsp;•&nbsp;
+[📱 Скачать для Android (APK v1.9.7)](https://github.com/Mextrim/Mex-Player-VK/releases/download/v1.9.7/MexPlayer.apk) &nbsp;•&nbsp;
 [📦 Все релизы](https://github.com/Mextrim/Mex-Player-VK/releases)
 
 </div>
@@ -97,7 +97,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 
 ## 📱 Android + Android Auto
 
-- **Компактный `MexPlayer.apk` (~1.5 МБ)** для Android 7.0 – 15 (API 24+).
+- **Компактный `MexPlayer.apk` (~1.7 МБ)** для Android 7.0 – 15 (API 24+).
 - **Офлайн-кэш VK Музыки** — сохраняйте отдельные треки или всю медиатеку в локальный кэш и слушайте музыку без интернета с плавной перемоткой.
 - **Скачивание треков VK в MP3** — сохранение файлов `Исполнитель - Название.mp3` в папку `Download/Mex Player/` (из кэша — мгновенно и даже офлайн).
 - **Быстрый интерфейс 60+ FPS** — плавная прокрутка, перемотка прямо в мини-плеере и на полноэкранном экране «Сейчас играет» (на радио перемотка скрыта), 8 полных тем с окрашиванием системных панелей.
@@ -107,6 +107,8 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
   - Каталог прямо на экране автомобиля: **Радиостанции**, **Моя музыка VK** и **Локальные треки**.
   - Управление кнопками на руле, автопауза при отключении Bluetooth и синхронизация с плеером на телефоне.
 - **Автообновление APK** — при выходе новой версии приложение само скачает свежий APK и откроет системный установщик Android.
+
+> **Обновление с v1.9.5 и старше:** сборка v1.9.7 подписана новым ключом, поэтому Android не установит её поверх старой версии. Удалите старую версию Mex Player и установите APK v1.9.7 заново — данные аккаунта VK хранятся на сервере и восстановятся после входа. Дальнейшие обновления будут устанавливаться обычным способом.
 
 ### 🚗 Как включить Mex Player в Android Auto
 Так как `MexPlayer.apk` устанавливается напрямую (не из Google Play), один раз разрешите сторонние приложения в Android Auto:
@@ -128,7 +130,8 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 
 ### Android
 1. Скачайте **`MexPlayer.apk`** из раздела [Releases](https://github.com/Mextrim/Mex-Player-VK/releases/latest) на телефон.
-2. Откройте файл и подтвердите установку (при необходимости разрешите установку из неизвестных источников).
+2. Если ранее была установлена версия 1.9.5 или старше — удалите её (новая сборка подписана другим ключом).
+3. Откройте файл и подтвердите установку (при необходимости разрешите установку из неизвестных источников).
 
 ---
 
