@@ -13,6 +13,51 @@ test -f "$gradle_file"
 test -f "$manifest_file"
 
 sed -i 's/versionName = "1\.0"/versionName = "0.0.1"/' "$gradle_file"
+sed -i 's/versionCode = 1/versionCode = 2/' "$gradle_file"
 sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$manifest_file"
+
+# Attach the native Android bridge and media notification service to the Wry
+# activity. Rust owns the player UI/API; this small Kotlin layer provides the
+# Android system capabilities exposed to that UI.
+kotlin_dir="${app_dir}/src/main/kotlin/com/mexplayer/android"
+java_dir="${app_dir}/src/main/java/com/mexplayer/android"
+mkdir -p "$kotlin_dir" "$java_dir"
+cp native-android/MainActivity.kt "$kotlin_dir/MainActivity.kt"
+cp native-android/AudioService.java "$java_dir/AudioService.java"
+
+python3 - "$manifest_file" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+s = p.read_text(encoding="utf-8")
+permissions = [
+    '    <uses-permission android:name="android.permission.WAKE_LOCK" />',
+    '    <uses-permission android:name="android.permission.VIBRATE" />',
+    '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+    '    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
+    '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+    '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
+    '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+    '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
+    '    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />',
+    '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
+]
+marker = '    <application '
+if marker not in s:
+    raise SystemExit("Android manifest application tag not found")
+s = s.replace(marker, "\n".join(permissions) + "\n\n" + marker, 1)
+service = '''
+        <service
+            android:name=".AudioService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+'''
+closing = "    </application>"
+if closing not in s:
+    raise SystemExit("Android manifest application closing tag not found")
+s = s.replace(closing, service + closing, 1)
+p.write_text(s, encoding="utf-8")
+PY
 
 cargo android apk build --release aarch64 armv7

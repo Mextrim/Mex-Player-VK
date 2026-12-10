@@ -5,12 +5,17 @@ alongside the previous Mex Player package and targets Android 17 (API 37), with
 Android 7.0 (API 24) as the current minimum supported version. The universal
 APK includes 64-bit and 32-bit ARM support.
 
-The Android entry point, embedded asset server, session handling, and API
-transport are implemented in Rust. The existing player interface and its
-media artwork are bundled from `assets/www`. Android-specific playback
-controls, local library access, download/cache operations, and VK API methods
-are still being ported; endpoints not implemented yet return an explicit
-`503` response instead of a blank screen or fake success.
+The Android entry point, embedded asset server, session handling, VK API
+transport, audio cache, track search, charts, playlists, and playlist actions
+are implemented in Rust. The player interface and artwork are bundled in the
+APK. A small Kotlin/Java Android adapter provides the WebView bridge, local
+music access, Downloads-folder export, media notification and lock-screen
+controls, VK sign-in, and device settings hooks. Unimplemented backend
+endpoints return an explicit `503` response instead of fake success.
+
+Build-time Android glue lives in `native-android/` and is copied into the
+generated Wry project by `build-android.sh`. The app requests media and
+notification permissions at runtime where Android requires them.
 
 ## Build
 

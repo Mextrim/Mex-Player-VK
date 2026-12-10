@@ -93,6 +93,15 @@ function ipcSend(action, payload = {}) {
         return;
       }
       if (action === 'get_local_music') {
+        if (window.MexAndroid.getLocalMusic) {
+          try {
+            const tracks = JSON.parse(String(window.MexAndroid.getLocalMusic() || '[]'));
+            if (window.onCoreMessage) window.onCoreMessage({ type: 'local_music_result', tracks });
+          } catch (_) {
+            if (window.onCoreMessage) window.onCoreMessage({ type: 'local_music_result', tracks: [] });
+          }
+          return;
+        }
         fetch('/api/local_music')
           .then(r => r.json())
           .then(d => { if (window.onCoreMessage) window.onCoreMessage(d); })
@@ -3899,6 +3908,15 @@ async function processDownloadQueue() {
   showDownloadJobStatus(job);
 
   try {
+    if (window.MexAndroid && window.MexAndroid.downloadTrack) {
+      const filename = `${job.track.title || 'Track'} - ${job.track.artist || 'Mex Player'}`;
+      window.MexAndroid.downloadTrack(job.srcUrl, filename);
+      const data = { ok: true, filename: `${filename}.mp3`, queued: true };
+      updateDownloadJobButtons(job, 'done');
+      showDownloadPill('done', 'Загрузка началась', `${data.filename} · папка «Загрузки»`, false, 100, job.id);
+      job.resolve({ ok: true, data });
+      return;
+    }
     const resp = await fetch(`${LOCAL_API_BASE}/api/download_mp3`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
