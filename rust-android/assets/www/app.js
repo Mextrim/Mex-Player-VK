@@ -5086,7 +5086,7 @@ async function checkForAppUpdates(manual = false) {
 
     latestUpdateInfo = data;
     if (data.has_update && data.download_url) {
-      const needsLegacyReinstall = window.MexAndroid && isVersionOlderThan(data.current_version, '1.9.6');
+      const needsLegacyReinstall = false; // This Rust app uses its own package ID and can update in place.
       if (statusEl) {
         statusEl.textContent = needsLegacyReinstall
           ? `Для перехода с v${data.current_version} нужно удалить старое приложение и установить APK заново.`
@@ -5142,11 +5142,6 @@ async function installAppUpdate() {
   const dlUrl = latestUpdateInfo.download_url;
   const ver = latestUpdateInfo.latest_version || '';
 
-  if (window.MexAndroid && isVersionOlderThan(latestUpdateInfo.current_version, '1.9.6')) {
-    openModal('legacyAndroidUpdateModal');
-    return;
-  }
-
   if (window.MexAndroid && window.MexAndroid.installApkUpdate) {
     showToast(`Загружаем обновление v${ver}...`, 'fa-solid fa-cloud-arrow-down');
     dismissUpdateBanner();
@@ -5179,18 +5174,6 @@ async function installAppUpdate() {
     if (btnBanner) { btnBanner.disabled = false; btnBanner.textContent = 'Обновить'; }
     showToast('Не удалось автообновить — откройте релиз на GitHub', 'fa-solid fa-triangle-exclamation');
   }
-}
-
-function isVersionOlderThan(version, minimum) {
-  const parse = (value) => String(value || '').split('.').map(part => parseInt(part, 10) || 0);
-  const current = parse(version);
-  const required = parse(minimum);
-  for (let i = 0; i < Math.max(current.length, required.length); i++) {
-    const a = current[i] || 0;
-    const b = required[i] || 0;
-    if (a !== b) return a < b;
-  }
-  return false;
 }
 
 function openLatestAndroidApk() {
