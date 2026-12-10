@@ -33,6 +33,10 @@ struct Track {
     is_radio: bool,
     #[serde(default)]
     station_id: String,
+    #[serde(default)]
+    cache_key: String,
+    #[serde(default)]
+    cached: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -91,6 +95,24 @@ struct PlaylistReply {
     error: String,
     #[serde(default)]
     playlists: Vec<Playlist>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+struct UpdateInfo {
+    #[serde(default)]
+    ok: bool,
+    #[serde(default)]
+    current_version: String,
+    #[serde(default)]
+    latest_version: String,
+    #[serde(default)]
+    has_update: bool,
+    #[serde(default)]
+    download_url: String,
+    #[serde(default)]
+    release_url: String,
+    #[serde(default)]
+    notes: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,7 +186,10 @@ fn App() -> Element {
     let mut theme = use_signal(|| "midnight".to_owned());
     let mut keep_screen_on = use_signal(|| false);
     let mut shake_to_skip = use_signal(|| false);
+    let mut haptics_enabled = use_signal(|| true);
     let mut eq_gains = use_signal(|| vec![0i32; 10]);
+    let update_info = use_signal(|| None::<UpdateInfo>);
+    let checking_update = use_signal(|| false);
     let mut sleep_minutes = use_signal(|| 30u32);
     let mut sleep_active = use_signal(|| false);
     let mut sleep_generation = use_signal(|| 0u64);
@@ -228,6 +253,7 @@ fn App() -> Element {
         let mut theme = theme;
         let mut keep_screen_on = keep_screen_on;
         let mut shake_to_skip = shake_to_skip;
+        let mut haptics_enabled = haptics_enabled;
         let mut eq_gains = eq_gains;
         if let Some(storage) =
             web_sys::window().and_then(|window| window.local_storage().ok().flatten())
@@ -244,6 +270,11 @@ fn App() -> Element {
                 let value = enabled == "true";
                 shake_to_skip.set(value);
                 let _ = native_call("setShakeToSkip", &[JsValue::from_bool(value)]);
+            }
+            if let Ok(Some(enabled)) = storage.get_item("mexplayer-rust-haptics") {
+                let value = enabled == "true";
+                haptics_enabled.set(value);
+                let _ = native_call("setHapticEnabled", &[JsValue::from_bool(value)]);
             }
             if let Ok(Some(saved_eq)) = storage.get_item("mexplayer-rust-equalizer") {
                 if let Ok(values) = serde_json::from_str::<Vec<i32>>(&saved_eq) {
@@ -548,6 +579,12 @@ fn App() -> Element {
                                 let _ = native_call("setShakeToSkip", &[JsValue::from_bool(enabled)]);
                                 if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) { let _ = storage.set_item("mexplayer-rust-shake-to-skip", if enabled { "true" } else { "false" }); }
                             }, span { "Переключать трек встряхиванием" } span { class: "toggle-indicator" } }
+                            button { class: if haptics_enabled() { "settings-toggle on" } else { "settings-toggle" }, onclick: move |_| {
+                                let enabled = !haptics_enabled();
+                                haptics_enabled.set(enabled);
+                                let _ = native_call("setHapticEnabled", &[JsValue::from_bool(enabled)]);
+                                if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) { let _ = storage.set_item("mexplayer-rust-haptics", if enabled { "true" } else { "false" }); }
+                            }, span { "Виброотклик" } span { class: "toggle-indicator" } }
                         }
                         button { class: "secondary-button", onclick: move |_| { let _ = native_call("openBatterySettings", &[]); }, "Настроить работу в фоне" }
                     }
@@ -592,6 +629,40 @@ fn App() -> Element {
                                         }
                                     });
                                 }, "Запустить" }
+                            }
+                        }
+                    }
+                    section { class: "settings-panel update-panel",
+                        h2 { "Обновление приложения" }
+                        p { "Установленная версия: 0.0.1" }
+                        button { class: "secondary-button", disabled: checking_update(), onclick: move |_| {
+                            let mut checking_update = checking_update;
+                            let mut update_info = update_info;
+                            let mut notice = notice;
+                            spawn(async move {
+                                checking_update.set(true);
+                                match fetch_update_info().await {
+                                    Ok(info) => {
+                                        if info.has_update { notice.set(format!("Доступна версия {}", info.latest_version)); }
+                                        else { notice.set("Установлена последняя версия".to_owned()); }
+                                        update_info.set(Some(info));
+                                    }
+                                    Err(message) => notice.set(message),
+                                }
+                                checking_update.set(false);
+                            });
+                        }, if checking_update() { "Проверяем…" } else { "Проверить обновления" } }
+                        if let Some(info) = update_info() {
+                            if info.has_update && !info.download_url.is_empty() {
+                                p { "Доступна новая версия {info.latest_version}." }
+                                if !info.notes.is_empty() { p { class: "update-notes", "{info.notes}" } }
+                                button { class: "primary-button", onclick: move |_| {
+                                    if native_call("installApkUpdate", &[JsValue::from_str(&info.download_url)]).is_none() {
+                                        notice.set("Скачай APK со страницы релиза GitHub".to_owned());
+                                    }
+                                }, "Скачать и установить" }
+                            } else if !info.release_url.is_empty() {
+                                button { class: "secondary-button", onclick: move |_| { let _ = native_call("openExternalUrl", &[JsValue::from_str(&info.release_url)]); }, "Открыть релизы на GitHub" }
                             }
                         }
                     }
@@ -748,8 +819,11 @@ fn App() -> Element {
                                             spawn(async move {
                                                 let body = serde_json::json!({"key": key, "url": url, "title": selected.title, "artist": selected.artist, "album": selected.album, "cover": selected.cover, "duration": selected.duration, "id": selected.id, "owner_id": selected.owner_id}).to_string();
                                                 match Request::post("/api/cache/save").header("Content-Type", "application/json").body(body).unwrap().send().await {
-                                                    Ok(response) if response.ok() => notice.set("Трек сохранён для прослушивания офлайн".to_owned()),
-                                                    _ => notice.set("Не удалось сохранить трек в офлайн-кэш".to_owned()),
+                                                    Ok(response) => match response.json::<serde_json::Value>().await {
+                                                        Ok(value) if value["ok"].as_bool().unwrap_or(false) => notice.set("Трек сохранён для прослушивания офлайн".to_owned()),
+                                                        _ => notice.set("Не удалось сохранить трек в офлайн-кэш".to_owned()),
+                                                    },
+                                                    Err(_) => notice.set("Не удалось сохранить трек в офлайн-кэш".to_owned()),
                                                 }
                                             });
                                         },
@@ -761,6 +835,35 @@ fn App() -> Element {
                                             } else {
                                                 notice.set("Загрузка MP3 началась".to_owned());
                                             }
+                                        },
+                                        can_delete_cache: page() == Page::Files && showing_cache(),
+                                        on_delete_cache: move |selected: Track| {
+                                            let mut cached_tracks = cached_tracks;
+                                            let mut notice = notice;
+                                            let key = if selected.cache_key.is_empty() { format!("{}_{}", selected.owner_id, selected.id) } else { selected.cache_key.clone() };
+                                            spawn(async move {
+                                                let body = serde_json::json!({"key": key}).to_string();
+                                                match Request::post("/api/cache/delete").header("Content-Type", "application/json").body(body).unwrap().send().await {
+                                                    Ok(response) => match response.json::<serde_json::Value>().await {
+                                                        Ok(value) if value["ok"].as_bool().unwrap_or(false) => {
+                                                            cached_tracks.set(cached_tracks().into_iter().filter(|item| item.cache_key != key).collect());
+                                                            notice.set("Трек удалён из офлайн-кэша".to_owned());
+                                                        }
+                                                        _ => notice.set("Не удалось удалить трек из кэша".to_owned()),
+                                                    },
+                                                    Err(_) => notice.set("Не удалось удалить трек из кэша".to_owned()),
+                                                }
+                                            });
+                                        },
+                                        can_add_to_vk: page() == Page::Charts && !track.is_local && track.id != 0 && track.owner_id != 0,
+                                        on_add_to_vk: move |selected: Track| {
+                                            let mut notice = notice;
+                                            spawn(async move {
+                                                match add_track_to_vk(&selected).await {
+                                                    Ok(()) => notice.set(format!("Добавлено в музыку VK: {}", selected.title)),
+                                                    Err(message) => notice.set(message),
+                                                }
+                                            });
                                         },
                                     }
                                 }
@@ -918,12 +1021,18 @@ fn TrackRow(
     on_favorite: EventHandler<Track>,
     on_cache: EventHandler<Track>,
     on_download: EventHandler<Track>,
+    can_delete_cache: bool,
+    on_delete_cache: EventHandler<Track>,
+    can_add_to_vk: bool,
+    on_add_to_vk: EventHandler<Track>,
 ) -> Element {
     let selected = track.clone();
     let favorited = track.clone();
     let cache_item = track.clone();
     let download_item = track.clone();
     let play_item = track.clone();
+    let delete_item = track.clone();
+    let vk_item = track.clone();
     rsx! {
         article { class: if is_current { "track-row playing" } else { "track-row" },
             span { class: "track-number", "{position:02}" }
@@ -935,10 +1044,12 @@ fn TrackRow(
             }
             span { class: "track-duration", "{format_duration(track.duration)}" }
             button { class: "icon-button", title: "Добавить или убрать из избранного", onclick: move |_| on_favorite.call(favorited.clone()), "♡" }
-            if !track.is_local && !track.url.is_empty() {
-                button { class: "icon-button", title: "Сохранить для офлайн", onclick: move |_| on_cache.call(cache_item.clone()), "⇩" }
+            if !track.is_local && !track.is_radio && !track.url.is_empty() {
+                if !track.cached { button { class: "icon-button", title: "Сохранить для офлайн", onclick: move |_| on_cache.call(cache_item.clone()), "⇩" } }
                 button { class: "icon-button", title: "Скачать MP3", onclick: move |_| on_download.call(download_item.clone()), "↓" }
             }
+            if can_delete_cache { button { class: "icon-button cache-delete", title: "Удалить из офлайн-кэша", onclick: move |_| on_delete_cache.call(delete_item.clone()), "×" } }
+            if can_add_to_vk { button { class: "icon-button vk-add-button", title: "Добавить в музыку VK", onclick: move |_| on_add_to_vk.call(vk_item.clone()), "+" } }
             button { class: "play-button", title: "Слушать", onclick: move |_| on_play.call(play_item.clone()), "▶" }
         }
     }
@@ -999,6 +1110,44 @@ async fn fetch_vk_connected() -> Result<bool, String> {
         .await
         .map_err(|_| "Сервер вернул некорректный статус VK".to_owned())?;
     Ok(value["connected"].as_bool().unwrap_or(false))
+}
+
+async fn fetch_update_info() -> Result<UpdateInfo, String> {
+    let response = Request::get("/api/check_update")
+        .send()
+        .await
+        .map_err(|_| "Не удалось проверить обновления".to_owned())?;
+    let info: UpdateInfo = response
+        .json()
+        .await
+        .map_err(|_| "GitHub вернул некорректный ответ".to_owned())?;
+    if info.ok {
+        Ok(info)
+    } else {
+        Err("Не удалось получить сведения о релизе GitHub".to_owned())
+    }
+}
+
+async fn add_track_to_vk(track: &Track) -> Result<(), String> {
+    let body = serde_json::json!({"owner_id": track.owner_id, "audio_id": track.id}).to_string();
+    let response = Request::post("/api/vk_add")
+        .header("Content-Type", "application/json")
+        .body(body)
+        .map_err(|_| "Не удалось подготовить запрос VK".to_owned())?
+        .send()
+        .await
+        .map_err(|_| "Не удалось связаться с VK".to_owned())?;
+    let value: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|_| "VK вернул некорректный ответ".to_owned())?;
+    if value["ok"].as_bool().unwrap_or(false) {
+        Ok(())
+    } else if value["error"] == "no_token" {
+        Err("Подключи аккаунт VK в настройках, чтобы добавлять треки".to_owned())
+    } else {
+        Err("VK не удалось добавить этот трек".to_owned())
+    }
 }
 
 async fn fetch_playlists() -> Result<Vec<Playlist>, String> {

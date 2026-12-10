@@ -9,12 +9,13 @@ The Android entry point, embedded asset server, session handling, VK API
 transport, audio cache, search, charts, playlists, and playlist actions are
 implemented in Rust. Android now opens the Rust mobile interface by default;
 it is written in Dioxus and compiled to WebAssembly. The interface includes
-VK login and library, VK playlists, local music, favorites, charts, offline
-cache, MP3 downloads, and 60 radio stations with genre filters. Playback
-includes a sleep timer, next/previous controls, and media notification and
-lock-screen integration. Appearance, the ten-band equalizer, shake-to-skip,
-and keep-screen-on options are available in Settings. Theme and audio settings
-are saved on the device. A small Kotlin/Java Android adapter supplies Android
+VK login and library, VK playlists and track import, local music, favorites,
+charts, offline cache management, MP3 downloads, GitHub update/install, and 60
+radio stations with genre filters. Playback includes a sleep timer,
+next/previous controls, and media notification and lock-screen integration.
+Appearance, the ten-band equalizer, shake-to-skip, vibration, and keep-screen-on
+options are available in Settings. Theme and audio settings are saved on the
+device. A small Kotlin/Java Android adapter supplies Android
 system capabilities, including local music access, Downloads-folder export,
 media controls, VK sign-in, and native equalizer. VK sessions and offline
 tracks are stored in the app's private files directory and survive restarts.
