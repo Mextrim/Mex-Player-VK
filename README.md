@@ -15,7 +15,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 <br/>
 
 [⬇️ Скачать для Windows (EXE)](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/VKPlayer.exe) &nbsp;•&nbsp;
-[📱 Скачать APK для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer.apk) &nbsp;•&nbsp;
+[📱 Скачать APK для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.10.0.apk) &nbsp;•&nbsp;
 [📦 Все релизы](https://github.com/Mextrim/Mex-Player-VK/releases)
 
 </div>
@@ -129,7 +129,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 3. *(Опционально)* Подключите аккаунт VK через **«Вход через VK ID»** для доступа к чартам и вашей музыке.
 
 ### Android
-1. Нажмите [**Скачать Mex Player для Android**](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer.apk) на телефоне. Если откроется страница релиза, нажмите `MexPlayer.apk` в разделе **Assets**.
+1. Нажмите [**Скачать Mex Player для Android**](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.10.0.apk) на телефоне. Если откроется страница релиза, скачайте `MexPlayer-Android-v1.10.0.apk` из раздела **Assets**.
 2. Откройте скачанный APK из уведомления браузера или папки **Загрузки**.
 3. При запросе Android разрешите установку приложений для браузера или файлового менеджера, которым скачали APK, затем вернитесь к установщику и нажмите **Установить**.
 4. Если установщик сообщает о конфликте подписи, удалите старую версию Mex Player и повторите установку. Это требуется только для версий до v1.9.6; при удалении пропадёт офлайн-кэш приложения.

@@ -365,7 +365,9 @@ public class MainActivity extends Activity {
                 req.setDescription("Загрузка новой версии APK...");
                 req.setMimeType("application/vnd.android.package-archive");
                 req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "MexPlayer_update.apk");
+                String apkName = Uri.parse(url).getLastPathSegment();
+                if (apkName == null || !apkName.matches("[A-Za-z0-9._-]+\\.apk")) apkName = "MexPlayer_update.apk";
+                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, apkName);
                 pendingUpdateDownloadId = dm.enqueue(req);
                 Toast.makeText(this, "Загрузка обновления Mex Player...", Toast.LENGTH_SHORT).show();
             } else {
