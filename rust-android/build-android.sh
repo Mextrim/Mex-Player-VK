@@ -13,8 +13,33 @@ test -f "$gradle_file"
 test -f "$manifest_file"
 
 sed -i 's/versionName = "1\.0"/versionName = "0.0.1"/' "$gradle_file"
-sed -i 's/versionCode = 1/versionCode = 7/' "$gradle_file"
+sed -i 's/versionCode = 1/versionCode = 8/' "$gradle_file"
 sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$manifest_file"
+
+# Lifecycle 2.10 raises its minSdk to 23. Keep all Lifecycle modules on 2.9.4
+# so the app and Wry's process observer remain compatible with Android 5.0.
+python3 - "$gradle_file" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+s = p.read_text(encoding="utf-8")
+marker = "android {"
+block = '''configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "androidx.lifecycle") {
+            useVersion("2.9.4")
+        }
+    }
+}
+
+'''
+if "resolutionStrategy.eachDependency" not in s:
+    if marker not in s:
+        raise SystemExit("Android Gradle android block not found")
+    s = s.replace(marker, block + marker, 1)
+p.write_text(s, encoding="utf-8")
+PY
 
 # Attach the native Android bridge and media notification service to the Wry
 # activity. Rust owns the player UI/API; this small Kotlin layer provides the
