@@ -38,12 +38,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPInputStream;
 
 import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37456;
-    public static final String APP_VERSION = "1.9.6";
+    public static final String APP_VERSION = "1.9.7";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
@@ -817,6 +818,30 @@ public class LocalServer {
         }
     }
 
+    private String refreshAudioUrl(String ownerId, String audioId) {
+        try {
+            String token = loadSession().optString("token", "").trim();
+            if (token.isEmpty() || ownerId == null || ownerId.trim().isEmpty()
+                    || audioId == null || audioId.trim().isEmpty()) {
+                return "";
+            }
+            String raw = vkApiCall(
+                "audio.getById",
+                "audios=" + enc(ownerId.trim() + "_" + audioId.trim())
+                    + "&access_token=" + enc(token) + "&v=5.131"
+            );
+            if (raw == null) return "";
+            JSONObject obj = new JSONObject(raw);
+            JSONArray arr = obj.optJSONArray("response");
+            if (arr != null && arr.length() > 0) {
+                JSONObject item = arr.optJSONObject(0);
+                String fresh = item != null ? item.optString("url", "").trim() : "";
+                if (!fresh.isEmpty()) return fresh;
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
     private synchronized String handleDownloadMp3(String body) {
         JSONObject res = new JSONObject();
         File tmp = null;
@@ -827,6 +852,9 @@ public class LocalServer {
             String title = req.optString("title", "");
             String key = sanitizeCacheKey(req.optString("key", ""));
             String filename = sanitizeMp3Name(artist, title);
+            String ownerId = req.optString("owner_id", "").trim();
+            String audioId = req.optString("id", "").trim();
+            if (audioId.isEmpty()) audioId = req.optString("audio_id", "").trim();
 
             File sourceFile = null;
             if (!key.isEmpty()) {
@@ -836,9 +864,14 @@ public class LocalServer {
                 }
             }
             if (sourceFile == null) {
+                if (!url.startsWith("https://") && !url.startsWith("http://") && !ownerId.isEmpty() && !audioId.isEmpty()) {
+                    url = refreshAudioUrl(ownerId, audioId);
+                }
                 if (!url.startsWith("https://") && !url.startsWith("http://")) {
                     res.put("ok", false);
-                    res.put("error", "Нет прямой ссылки для скачивания MP3");
+                    res.put("error", (!ownerId.isEmpty() && !audioId.isEmpty())
+                        ? "Трек недоступен в VK. Возможно, он удалён или ограничен правообладателем."
+                        : "Нет прямой ссылки для скачивания MP3");
                     return res.toString();
                 }
                 if (url.toLowerCase().contains(".m3u8")) {
@@ -846,25 +879,54 @@ public class LocalServer {
                     res.put("error", "Трек доступен только в HLS-потоке (.m3u8)");
                     return res.toString();
                 }
+
                 tmp = new File(context.getCacheDir(), "dl_" + System.currentTimeMillis() + "_" + System.nanoTime() + ".mp3");
-                long sz = downloadUrlToFile(url, tmp);
+                long sz = 0;
+                IOException lastError = null;
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        sz = downloadUrlToFile(url, tmp);
+                        lastError = null;
+                    } catch (IOException e) {
+                        sz = 0;
+                        lastError = e;
+                    }
+
+                    boolean looksEmpty = sz < 4096;
+                    boolean looksNotMp3 = false;
+                    if (!looksEmpty) {
+                        byte[] head = new byte[64];
+                        int hLen = 0;
+                        try (FileInputStream hfis = new FileInputStream(tmp)) {
+                            hLen = hfis.read(head);
+                        }
+                        if (hLen > 0) {
+                            String headStr = new String(head, 0, hLen, StandardCharsets.ISO_8859_1).toLowerCase();
+                            looksNotMp3 = headStr.contains("#extm3u") || headStr.contains("<html") || headStr.contains("<!doctype");
+                        }
+                    }
+
+                    if (!looksEmpty && !looksNotMp3) break;
+                    if (tmp.exists()) tmp.delete();
+
+                    if (attempt == 0) {
+                        String fresh = refreshAudioUrl(ownerId, audioId);
+                        if (!fresh.isEmpty() && !fresh.equals(url)) {
+                            url = fresh;
+                            continue;
+                        }
+                    }
+                    if (lastError != null) throw lastError;
+                    res.put("ok", false);
+                    res.put("error", looksNotMp3
+                        ? "Сервер вернул не MP3 (обновите аудиозаписи VK)"
+                        : "Не удалось скачать MP3 (файл пуст)");
+                    return res.toString();
+                }
                 if (sz < 4096) {
                     res.put("ok", false);
                     res.put("error", "Не удалось скачать MP3 (файл пуст)");
                     return res.toString();
-                }
-                byte[] head = new byte[64];
-                int hLen;
-                try (FileInputStream hfis = new FileInputStream(tmp)) {
-                    hLen = hfis.read(head);
-                }
-                if (hLen > 0) {
-                    String headStr = new String(head, 0, hLen, StandardCharsets.ISO_8859_1).toLowerCase();
-                    if (headStr.contains("#extm3u") || headStr.contains("<html") || headStr.contains("<!doctype")) {
-                        res.put("ok", false);
-                        res.put("error", "Сервер вернул не MP3 (обновите аудиозаписи VK)");
-                        return res.toString();
-                    }
                 }
                 sourceFile = tmp;
             }
@@ -1394,15 +1456,21 @@ public class LocalServer {
                     URL url = new URL(host + method + "?" + queryParams);
                     conn = (HttpsURLConnection) url.openConnection();
                     conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(6000);
-                    conn.setReadTimeout(8000);
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(45000);
                     conn.setRequestProperty("User-Agent", ua);
+                    conn.setRequestProperty("Accept-Encoding", "gzip");
                     int code = conn.getResponseCode();
                     if (code >= 200 && code < 300) {
                         hostReachable = true;
-                        try (InputStream is = conn.getInputStream()) {
+                        InputStream raw = conn.getInputStream();
+                        String encoding = conn.getContentEncoding();
+                        InputStream in = (encoding != null && encoding.toLowerCase().contains("gzip"))
+                            ? new GZIPInputStream(raw)
+                            : raw;
+                        try (InputStream is = in) {
                             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                            byte[] buf = new byte[4096];
+                            byte[] buf = new byte[8192];
                             int n;
                             while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
                             String body = new String(baos.toByteArray(), StandardCharsets.UTF_8);

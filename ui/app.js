@@ -2511,7 +2511,7 @@ function renderTrackList(tracks, targetElementId) {
         <button class="track-act-btn btn-fav ${isFavNow ? 'liked' : ''}" title="${favBtnTitle}">
           <i class="${isFavNow ? 'fa-solid' : 'fa-regular'} fa-heart"></i>
         </button>
-        ${(!track.isRadio && track.src && !String(track.id || '').startsWith('local-')) ? `
+        ${(!track.isRadio && (track.src || (track.owner_id && track.id)) && !String(track.id || '').startsWith('local-')) ? `
           <button class="track-act-btn btn-dl" data-download-key="${getTrackCacheKey(track)}" title="Скачать MP3" aria-label="Скачать ${escapeHtml(track.artist)} — ${escapeHtml(track.title)} в MP3">
             <i class="fa-solid fa-download"></i>
           </button>` : ''}
@@ -3902,6 +3902,8 @@ async function processDownloadQueue() {
         url: job.srcUrl,
         title: job.track.title || '',
         artist: job.track.artist || '',
+        owner_id: job.track.owner_id || '',
+        id: job.track.id || '',
         key: job.key
       })
     });
@@ -3950,7 +3952,8 @@ function downloadTrack(e, track, btnEl) {
   }
 
   const srcUrl = getEffectiveTrackSrc(track) || track.src || '';
-  if (!srcUrl && !isTrackCached(track)) {
+  const hasVkId = !!(track.owner_id && track.id && !String(track.id).startsWith('vk-'));
+  if (!srcUrl && !hasVkId && !isTrackCached(track)) {
     showToast('Ссылка на MP3 недоступна. Обновите список треков VK.', 'fa-solid fa-triangle-exclamation');
     return Promise.resolve({ ok: false, error: 'missing_url' });
   }
