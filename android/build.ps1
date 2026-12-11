@@ -12,6 +12,8 @@ param(
 $ErrorActionPreference = 'Continue'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Output) { $Output = Join-Path $repoRoot 'MexPlayer.apk' }
+$outputDirectory = Split-Path -Parent $Output
+if ($outputDirectory) { New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null }
 
 if (-not $SdkRoot) {
     foreach ($candidate in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA 'Android\Sdk'))) {

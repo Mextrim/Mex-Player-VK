@@ -376,7 +376,7 @@ const radioStations = [
     subtitle: "Твоё радио, которое точно тебе понравится",
     genre: "top",
     badge: "LIVE 24/7",
-    cover: "/radio_logos/tvoefm.svg",
+    cover: "/radio_logos/tvoefm.svg?v=1.9.10",
     src: "https://tvoefm.fun/stream"
   },
   {
@@ -2737,6 +2737,7 @@ function toggleFavoriteRadio(stationId, e = null) {
 function buildRadioCardElement(station, isHome) {
   const isStationPlaying = currentTrack && (currentTrack.src === station.src || currentTrack.title === station.title) && isPlaying;
   const isLiked = favoriteRadioIds.includes(station.id);
+  const liveSubtitle = liveRadioTracks[station.id];
   const card = document.createElement('div');
   card.className = `card-item ${isStationPlaying ? 'playing' : ''}`;
   card.dataset.stationId = station.id;
@@ -2760,7 +2761,7 @@ function buildRadioCardElement(station, isHome) {
       </div>
     </div>
     <div class="card-title">${station.title}</div>
-    <div class="card-subtitle">${station.subtitle}</div>
+    <div class="card-subtitle">${escapeHtml(liveSubtitle ? `Сейчас играет: ${liveSubtitle}` : station.subtitle)}</div>
   `;
   card.onclick = (e) => {
     if (e.target.closest('.card-fav-btn') || e.target.closest('.card-badge.quality')) return;
@@ -2881,6 +2882,10 @@ function startTvoeFmMetadataPoller(track) {
       track.radioArtist = artist;
       track.radioSongTitle = title;
       track.album = subtitle;
+      liveRadioTracks.tvoefm = subtitle;
+      document.querySelectorAll('.card-item[data-station-id="tvoefm"] .card-subtitle').forEach(el => {
+        el.textContent = `Сейчас играет: ${subtitle}`;
+      });
       updatePlayerUI();
       syncTrackState(isPlaying, true);
     } catch (_) {}
@@ -5452,7 +5457,7 @@ function isVersionOlderThan(version, minimum) {
 }
 
 function openLatestAndroidApk() {
-  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.9.apk';
+  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.10.apk';
   closeModal('legacyAndroidUpdateModal');
   if (window.MexAndroid && window.MexAndroid.openExternalUrl) {
     window.MexAndroid.openExternalUrl(url);
