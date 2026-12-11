@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0c12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Mex Player">
+  <meta name="description" content="Радио, локальная музыка и избранное — Mex Player для iPhone.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="icon" type="image/png" href="./icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+  <title>Mex Player — музыка на iPhone</title>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Mex Player — главная">
+        <img src="./icon-180.png" alt="" width="42" height="42">
+        <span><b>Mex Player</b><small>музыка рядом</small></span>
+      </a>
+      <button class="icon-button" id="installHelp" aria-label="Как установить" title="Как установить на iPhone">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5h14v-5"/></svg>
+      </button>
+    </header>
+
+    <section class="install-card" id="installCard">
+      <button class="dismiss" id="dismissInstall" aria-label="Скрыть">×</button>
+      <span class="eyebrow">ВАШ ПЛЕЕР НА IPHONE</span>
+      <h1>Музыка<br>в твоём ритме</h1>
+      <p>61 радиостанция, любимое и ваша музыка из приложения «Файлы».</p>
+      <button class="install-button" id="installButton"><span class="share-glyph">↑</span> Добавить на экран «Домой»</button>
+      <small class="install-note">Откройте эту страницу в Safari → «Поделиться» → «На экран Домой».</small>
+    </section>
+
+    <nav class="tabs" aria-label="Разделы">
+      <button class="tab active" data-view="radio"><span>◉</span> Радио</button>
+      <button class="tab" data-view="files"><span>♫</span> Мои файлы</button>
+      <button class="tab" data-view="favorites"><span>♡</span> Избранное</button>
+    </nav>
+
+    <section class="view active" id="radioView">
+      <div class="section-heading">
+        <div><span class="eyebrow">MEX RADIO</span><h2>Слушай своё</h2></div>
+        <span class="station-count" id="stationCount">61 станция</span>
+      </div>
+      <label class="search-box">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4 4"/></svg>
+        <input id="stationSearch" type="search" placeholder="Найти радиостанцию" autocomplete="off">
+      </label>
+      <div class="filters" id="filters" aria-label="Жанры">
+        <button class="filter active" data-genre="all">Все</button>
+        <button class="filter" data-genre="top">Хиты</button>
+        <button class="filter" data-genre="club">Клуб</button>
+        <button class="filter" data-genre="bass">Бас</button>
+        <button class="filter" data-genre="rock">Рок</button>
+        <button class="filter" data-genre="chill">Chill</button>
+        <button class="filter" data-genre="retro">Ретро</button>
+      </div>
+      <div class="station-grid" id="stationGrid" aria-live="polite"></div>
+      <div class="empty-state hidden" id="emptyRadio">Ничего не найдено. Попробуйте другое название или жанр.</div>
+    </section>
+
+    <section class="view" id="filesView">
+      <div class="section-heading">
+        <div><span class="eyebrow">ВАША КОЛЛЕКЦИЯ</span><h2>Мои файлы</h2></div>
+      </div>
+      <div class="files-card">
+        <div class="files-icon">♫</div>
+        <h3>Музыка с iPhone</h3>
+        <p>Выберите аудиофайлы из приложения «Файлы». Они останутся на устройстве.</p>
+        <label class="install-button file-pick">
+          <span>＋</span> Выбрать аудио
+          <input id="audioFiles" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg" multiple>
+        </label>
+      </div>
+      <div class="local-list" id="localList"></div>
+      <div class="empty-state" id="emptyFiles">Добавленные файлы появятся здесь. После закрытия вкладки их может понадобиться выбрать снова.</div>
+    </section>
+
+    <section class="view" id="favoritesView">
+      <div class="section-heading">
+        <div><span class="eyebrow">ВАША ПОДБОРКА</span><h2>Избранное</h2></div>
+      </div>
+      <div class="station-grid" id="favoriteGrid"></div>
+      <div class="empty-state" id="emptyFavorites">Нажмите на сердечко у станции — и она появится здесь.</div>
+    </section>
+
+    <footer class="footer-note">Радиопоток воспроизводится через интернет. VK Музыка и MP3-загрузка пока доступны в версиях для Windows и Android.</footer>
+  </main>
+
+  <aside class="player" id="player" aria-label="Плеер">
+    <img class="player-art" id="playerArt" src="./icon-180.png" alt="Обложка">
+    <div class="player-info">
+      <span class="live-label" id="liveLabel">ГОТОВ К ВОСПРОИЗВЕДЕНИЮ</span>
+      <strong id="playerTitle">Выберите станцию</strong>
+      <span id="playerSubtitle">Mex Player</span>
+    </div>
+    <button class="play-button" id="playButton" aria-label="Воспроизвести" disabled>
+      <svg id="playIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>
+    </button>
+    <audio id="audioPlayer" preload="none" playsinline></audio>
+  </aside>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js" defer></script>
+</body>
+</html>
