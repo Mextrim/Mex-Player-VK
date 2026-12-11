@@ -37,8 +37,8 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Install Android 17 SDK
-        run: sdkmanager 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0'
+      - name: Install Android SDK 36
+        run: sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
 
       - name: Prepare local release signing
         env:
@@ -65,7 +65,7 @@ jobs:
         run: |
           apk='android-native/app/build/outputs/apk/release/app-release.apk'
           test -s "$apk"
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           mkdir -p artifacts/android-next-v3.0.0
           cp "$apk" artifacts/android-next-v3.0.0/MexPlayer-Android-Next.apk
 

@@ -45,7 +45,7 @@ tasks.register('stageAndroidSources', Copy) {
 
 android {
     namespace 'com.mexplayer.app'
-    compileSdk 37
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.mexplayer.next'
