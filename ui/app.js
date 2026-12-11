@@ -21,6 +21,8 @@ let sleepTimeRemaining = 0;
 let isMiniMode = false;
 let currentRadioFilter = 'all';
 let liveRadioTracks = {};
+let activeRadioPollerTimer = null;
+let radioMetadataRequestId = 0;
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -374,7 +376,7 @@ const radioStations = [
     subtitle: "Твоё радио, которое точно тебе понравится",
     genre: "top",
     badge: "LIVE 24/7",
-    cover: "https://tvoefm.fun/assets/og-cover.png",
+    cover: "/radio_logos/tvoefm.svg",
     src: "https://tvoefm.fun/stream"
   },
   {
@@ -1297,6 +1299,7 @@ function playTrack(track, playlist = null) {
     stopActiveRadioPoller();
     delete track.radioArtist;
     delete track.radioSongTitle;
+    if (track.stationId === 'tvoefm') startTvoeFmMetadataPoller(track);
   } else {
     stopActiveRadioPoller();
   }
@@ -2854,7 +2857,37 @@ function renderRadioGrid(genre = 'all') {
   container.appendChild(frag);
 }
 
-function stopActiveRadioPoller() {}
+function stopActiveRadioPoller() {
+  if (activeRadioPollerTimer) {
+    clearInterval(activeRadioPollerTimer);
+    activeRadioPollerTimer = null;
+  }
+  radioMetadataRequestId++;
+}
+
+function startTvoeFmMetadataPoller(track) {
+  const requestId = radioMetadataRequestId;
+  const refresh = async () => {
+    try {
+      const response = await fetch(`${LOCAL_API_BASE}/api/radio_metadata`, { cache: 'no-store' });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (requestId !== radioMetadataRequestId || currentTrack !== track || !data.ok) return;
+      const title = String(data.title || '').trim();
+      const artist = String(data.artist || '').trim();
+      if (!title) return;
+      const subtitle = artist ? `${artist} — ${title}` : title;
+      if (track.album === subtitle) return;
+      track.radioArtist = artist;
+      track.radioSongTitle = title;
+      track.album = subtitle;
+      updatePlayerUI();
+      syncTrackState(isPlaying, true);
+    } catch (_) {}
+  };
+  refresh();
+  activeRadioPollerTimer = setInterval(refresh, 20000);
+}
 
 // Navigation Tabs
 let lastActiveTab = 'home';
@@ -5419,7 +5452,7 @@ function isVersionOlderThan(version, minimum) {
 }
 
 function openLatestAndroidApk() {
-  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v0.0.2-build17.apk';
+  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.9.apk';
   closeModal('legacyAndroidUpdateModal');
   if (window.MexAndroid && window.MexAndroid.openExternalUrl) {
     window.MexAndroid.openExternalUrl(url);

@@ -449,7 +449,7 @@ fn App() -> Element {
                             button { class: "hero-chart-link", onclick: move |_| page.set(Page::Charts), "Перейти к чартам VK →" }
                         }
                         div { class: "hero-station-art",
-                            img { src: "https://tvoefm.fun/assets/og-cover.png", alt: "ТВОЁ ФМ" }
+                            img { src: "/radio_logos/tvoefm.svg", alt: "ТВОЁ ФМ" }
                             span { "● LIVE 24/7" }
                         }
                     }
@@ -1286,7 +1286,7 @@ fn tvoe_fm_station() -> RadioStation {
         subtitle: "Твоё радио, которое точно тебе понравится".to_owned(),
         genre: "top".to_owned(),
         badge: "LIVE 24/7".to_owned(),
-        cover: "https://tvoefm.fun/assets/og-cover.png".to_owned(),
+        cover: "/radio_logos/tvoefm.svg".to_owned(),
         src: "https://tvoefm.fun/stream".to_owned(),
     }
 }

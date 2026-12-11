@@ -1,4 +1,4 @@
-package com.mexplayer.app.v2;
+package com.mexplayer.app;
 
 import android.content.ContentUris;
 import android.content.ContentValues;
@@ -44,7 +44,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37457;
-    public static final String APP_VERSION = "2.0.0";
+    public static final String APP_VERSION = "1.9.9";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
@@ -267,6 +267,10 @@ public class LocalServer {
             }
             if (path.equals("/api/check_update")) {
                 sendJson(out, checkGithubUpdate());
+                return;
+            }
+            if (path.equals("/api/radio_metadata")) {
+                sendJson(out, fetchTvoeFmMetadata());
                 return;
             }
             if (path.equals("/api/local_music")) {
@@ -1443,6 +1447,62 @@ public class LocalServer {
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private String fetchTvoeFmMetadata() {
+        HttpsURLConnection conn = null;
+        try {
+            conn = (HttpsURLConnection) new URL("https://tvoefm.fun/stream").openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(7000);
+            conn.setRequestProperty("Icy-MetaData", "1");
+            conn.setRequestProperty("User-Agent", "MexPlayer-Android/" + APP_VERSION);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return "{\"ok\":false,\"error\":\"stream_unavailable\"}";
+            int interval = Integer.parseInt(conn.getHeaderField("icy-metaint"));
+            if (interval < 1 || interval > 1000000) return "{\"ok\":false,\"error\":\"metadata_unavailable\"}";
+            try (InputStream input = new BufferedInputStream(conn.getInputStream())) {
+                byte[] audio = new byte[interval];
+                if (!readFully(input, audio)) return "{\"ok\":false,\"error\":\"stream_incomplete\"}";
+                int blocks = input.read();
+                if (blocks <= 0) return "{\"ok\":false,\"error\":\"metadata_empty\"}";
+                byte[] metadata = new byte[blocks * 16];
+                if (!readFully(input, metadata)) return "{\"ok\":false,\"error\":\"metadata_incomplete\"}";
+                String rawMetadata = new String(metadata, StandardCharsets.UTF_8);
+                int marker = rawMetadata.indexOf("StreamTitle=");
+                if (marker < 0) return "{\"ok\":false,\"error\":\"title_missing\"}";
+                int valueStart = marker + "StreamTitle=".length();
+                if (valueStart >= rawMetadata.length()) return "{\"ok\":false,\"error\":\"title_missing\"}";
+                char quote = rawMetadata.charAt(valueStart++);
+                int valueEnd = rawMetadata.indexOf(quote, valueStart);
+                if (valueEnd < 0) return "{\"ok\":false,\"error\":\"title_invalid\"}";
+                String raw = rawMetadata.substring(valueStart, valueEnd).replace("\u0000", "").trim();
+                if (raw.isEmpty()) return "{\"ok\":false,\"error\":\"title_empty\"}";
+                int separator = raw.indexOf(" - ");
+                JSONObject result = new JSONObject();
+                result.put("ok", true);
+                result.put("station_id", "tvoefm");
+                result.put("artist", separator >= 0 ? raw.substring(0, separator).trim() : "");
+                result.put("title", separator >= 0 ? raw.substring(separator + 3).trim() : raw);
+                result.put("raw", raw);
+                return result.toString();
+            }
+        } catch (Exception e) {
+            return "{\"ok\":false,\"error\":\"metadata_unavailable\"}";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private boolean readFully(InputStream input, byte[] buffer) throws IOException {
+        int offset = 0;
+        while (offset < buffer.length) {
+            int count = input.read(buffer, offset, buffer.length - offset);
+            if (count < 0) return false;
+            offset += count;
+        }
+        return true;
     }
 
     private String vkApiCall(String method, String queryParams) {

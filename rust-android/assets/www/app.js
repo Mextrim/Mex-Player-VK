@@ -383,7 +383,7 @@ const radioStations = [
     subtitle: "Твоё радио, которое точно тебе понравится",
     genre: "top",
     badge: "LIVE 24/7",
-    cover: "https://tvoefm.fun/assets/og-cover.png",
+    cover: "/radio_logos/tvoefm.svg",
     src: "https://tvoefm.fun/stream"
   },
   {

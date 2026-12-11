@@ -24,6 +24,7 @@ $buildTools = Get-ChildItem (Join-Path $SdkRoot 'build-tools') -Directory |
     Sort-Object { try { [version]$_.Name } catch { [version]'0.0.0' } } -Descending |
     Select-Object -First 1
 $platform = Get-ChildItem (Join-Path $SdkRoot 'platforms') -Directory |
+    Where-Object { Test-Path (Join-Path $_.FullName 'android.jar') -PathType Leaf } |
     Sort-Object Name -Descending |
     Select-Object -First 1
 if (-not $buildTools -or -not $platform) { throw "build-tools or platforms not found in $SdkRoot" }
@@ -100,7 +101,7 @@ try {
     }
 
     $sources = @(Get-ChildItem (Join-Path $work 'src') -Recurse -Filter *.java | ForEach-Object { $_.FullName })
-    $sources += Join-Path $work 'gen\com\mexplayer\app\v2\R.java'
+    $sources += Join-Path $work 'gen\com\mexplayer\app\R.java'
     New-Item -ItemType Directory -Path (Join-Path $work 'classes') | Out-Null
     $javacArgs = @(
         '-encoding', 'UTF-8', '-source', '8', '-target', '8',

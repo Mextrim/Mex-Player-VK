@@ -30,6 +30,10 @@ Build tool versions are chosen from the newest installed `build-tools` and
 Android build (alias `mexplayer`). Its credentials live in
 `android/signing/keystore.properties`.
 
+This key differs from the certificate on the public MexPlayer.apk v1.9.5.
+The first install of a build signed with this key must remove v1.9.5 first;
+future builds from this repository can update over it.
+
 Keep this key: Android only installs an update if it is signed with the same
 certificate. If the key is lost, users will have to uninstall the app once
 before installing a build signed with a new key.

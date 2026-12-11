@@ -1,4 +1,4 @@
-package com.mexplayer.app.v2;
+package com.mexplayer.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;

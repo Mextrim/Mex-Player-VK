@@ -963,6 +963,69 @@ fn send_http_cached(stream: &mut std::net::TcpStream, content_type: &str, body: 
     let _ = stream.flush();
 }
 
+fn tvoefm_radio_metadata() -> serde_json::Value {
+    let response = ureq::get("https://tvoefm.fun/stream")
+        .header("Icy-MetaData", "1")
+        .header("User-Agent", "MexPlayer/1.9.9")
+        .call();
+    let Ok(response) = response else {
+        return serde_json::json!({"ok": false, "error": "stream_unavailable"});
+    };
+    let Some(interval) = response
+        .headers()
+        .get("icy-metaint")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| (1..=1_000_000).contains(value))
+    else {
+        return serde_json::json!({"ok": false, "error": "metadata_unavailable"});
+    };
+
+    let mut reader = response.into_body().into_reader();
+    let mut audio = vec![0u8; interval];
+    if reader.read_exact(&mut audio).is_err() {
+        return serde_json::json!({"ok": false, "error": "stream_incomplete"});
+    }
+    let mut length = [0u8; 1];
+    if reader.read_exact(&mut length).is_err() || length[0] == 0 {
+        return serde_json::json!({"ok": false, "error": "metadata_empty"});
+    }
+    let metadata_len = length[0] as usize * 16;
+    let mut metadata = vec![0u8; metadata_len];
+    if reader.read_exact(&mut metadata).is_err() {
+        return serde_json::json!({"ok": false, "error": "metadata_incomplete"});
+    }
+
+    let metadata = String::from_utf8_lossy(&metadata);
+    let Some(start) = metadata.find("StreamTitle=") else {
+        return serde_json::json!({"ok": false, "error": "title_missing"});
+    };
+    let value_start = start + "StreamTitle=".len();
+    let Some(quote) = metadata.as_bytes().get(value_start).copied() else {
+        return serde_json::json!({"ok": false, "error": "title_missing"});
+    };
+    let value_start = value_start + 1;
+    let Some(value_end) = metadata.as_bytes()[value_start..]
+        .iter()
+        .position(|byte| *byte == quote)
+        .map(|offset| value_start + offset)
+    else {
+        return serde_json::json!({"ok": false, "error": "title_invalid"});
+    };
+    let raw = metadata[value_start..value_end]
+        .trim_matches('\0')
+        .trim()
+        .to_owned();
+    if raw.is_empty() {
+        return serde_json::json!({"ok": false, "error": "title_empty"});
+    }
+    let (artist, title) = raw
+        .split_once(" - ")
+        .map(|(artist, title)| (artist.trim(), title.trim()))
+        .unwrap_or(("", raw.as_str()));
+    serde_json::json!({"ok": true, "station_id": "tvoefm", "artist": artist, "title": title, "raw": raw})
+}
+
 fn send_json_ok(stream: &mut std::net::TcpStream) {
     send_http_response(stream, "application/json; charset=utf-8", br#"{"status":"ok"}"#);
 }
@@ -1267,6 +1330,9 @@ fn start_obs_server(deps: ObsServerDeps) {
                             "application/json; charset=utf-8",
                             br#"{"ok":true,"version":3,"features":["vk_search","vk_charts","vk_add","audio_proxy","mp3_download"]}"#,
                         );
+                    } else if path.starts_with("/api/radio_metadata") {
+                        let body = serde_json::to_vec(&tvoefm_radio_metadata()).unwrap_or_default();
+                        send_http_response(&mut stream, "application/json; charset=utf-8", &body);
                     } else if path.starts_with("/api/current") {
                         let track_json = {
                             let lock = state_clone.read().unwrap();

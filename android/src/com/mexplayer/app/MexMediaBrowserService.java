@@ -1,4 +1,4 @@
-package com.mexplayer.app.v2;
+package com.mexplayer.app;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -38,8 +38,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class MexMediaBrowserService extends MediaBrowserService {
-    public static final String ACTION_SYNC_WEBVIEW = "com.mexplayer.app.v2.ACTION_SYNC_WEBVIEW";
-    public static final String ACTION_PAUSE_WEBVIEW = "com.mexplayer.app.v2.ACTION_PAUSE_WEBVIEW";
+    public static final String ACTION_SYNC_WEBVIEW = "com.mexplayer.app.ACTION_SYNC_WEBVIEW";
+    public static final String ACTION_PAUSE_WEBVIEW = "com.mexplayer.app.ACTION_PAUSE_WEBVIEW";
 
     private static final String ROOT_ID = "root";
     private static final String CAT_RADIO = "cat_radio";
