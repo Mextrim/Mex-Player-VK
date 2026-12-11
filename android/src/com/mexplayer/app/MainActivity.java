@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
         setContentView(rootContainer);
         setupEdgeToEdgeAndCutout();
         setupPredictiveBack();
-        webView.loadUrl("http://127.0.0.1:" + LocalServer.PORT + "/");
+        webView.loadUrl("http://127.0.0.1:" + LocalServer.PORT + "/mplayer/");
 
         mediaReceiver = new MediaCmdReceiver(this);
         IntentFilter f = new IntentFilter(AudioService.ACTION_MEDIA_CMD);
@@ -565,7 +565,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getApiBaseUrl() {
-            return "http://127.0.0.1:" + LocalServer.PORT;
+            return "http://127.0.0.1:" + LocalServer.PORT + "/mplayer";
         }
 
         @JavascriptInterface

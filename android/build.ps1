@@ -8,10 +8,14 @@ param(
     [string]$Output = '',
     [string]$SdkRoot = '',
     [string]$ApplicationId = 'com.mexplayer.app',
+    [string]$AppLabel = 'Mex Player',
     [string]$VersionName = '1.9.17',
     [int]$VersionCode = 35,
     [int]$MinSdkVersion = 21,
-    [int]$TargetSdkVersion = 35
+    [int]$TargetSdkVersion = 35,
+    [string]$KeyStorePath = '',
+    [string]$KeyAlias = 'mexplayer',
+    [string]$KeyStorePassword = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +48,8 @@ if (-not $buildTools -or -not $platform) { throw "build-tools or platforms not f
 
 $androidJar = Join-Path $platform.FullName 'android.jar'
 $signingDir = Join-Path $PSScriptRoot 'signing'
-$keystorePath = Join-Path $signingDir 'mexplayer-release.p12'
+$keystorePath = if ($KeyStorePath) { $KeyStorePath } else { Join-Path $signingDir 'mexplayer-release.p12' }
+if (-not [System.IO.Path]::IsPathRooted($keystorePath)) { $keystorePath = Join-Path $repoRoot $keystorePath }
 if (-not (Test-Path $keystorePath)) { throw "Missing local signing key $keystorePath" }
 $indexPath = Join-Path $repoRoot 'ui\index.html'
 if (-not (Test-Path $indexPath -PathType Leaf)) { throw "Missing Android web app entry point: $indexPath" }
@@ -72,6 +77,7 @@ try {
     $manifest = [regex]::Replace($manifest, 'package="[^"]+"', "package=`"$ApplicationId`"", 1)
     $manifest = [regex]::Replace($manifest, 'android:versionCode="\d+"', "android:versionCode=`"$VersionCode`"", 1)
     $manifest = [regex]::Replace($manifest, 'android:versionName="[^"]+"', "android:versionName=`"$VersionName`"", 1)
+    $manifest = [regex]::Replace($manifest, 'android:label="[^"]+"', "android:label=`"$AppLabel`"", 1)
     $manifest = [regex]::Replace($manifest, 'android:minSdkVersion="\d+"', "android:minSdkVersion=`"$MinSdkVersion`"", 1)
     $manifest = [regex]::Replace($manifest, 'android:targetSdkVersion="\d+"', "android:targetSdkVersion=`"$TargetSdkVersion`"", 1)
     if ($ApplicationId -ne 'com.mexplayer.app') {
@@ -92,6 +98,14 @@ try {
     $webAssets = Join-Path $work 'assets\www'
     New-Item -ItemType Directory -Path $webAssets -Force | Out-Null
     Copy-Item (Join-Path $repoRoot 'ui\*') $webAssets -Recurse -Force
+    if ($AppLabel -ne 'Mex Player') {
+        foreach ($assetName in @('index.html', 'app.js')) {
+            $assetPath = Join-Path $webAssets $assetName
+            $assetText = [System.IO.File]::ReadAllText($assetPath)
+            $assetText = $assetText.Replace('Mex Player', $AppLabel)
+            [System.IO.File]::WriteAllText($assetPath, $assetText, $utf8NoBom)
+        }
+    }
 
     Invoke-Native "$($buildTools.FullName)\aapt2.exe" @(
         'compile', '--dir', (Join-Path $work 'res'), '-o', (Join-Path $work 'compiled.zip')
@@ -171,9 +185,9 @@ try {
         '--v2-signing-enabled', 'true',
         '--v3-signing-enabled', 'true',
         '--ks', $keystorePath,
-        '--ks-pass', 'pass:',
-        '--ks-key-alias', 'mexplayer',
-        '--key-pass', 'pass:',
+        '--ks-pass', ('pass:' + $KeyStorePassword),
+        '--ks-key-alias', $KeyAlias,
+        '--key-pass', ('pass:' + $KeyStorePassword),
         '--out', (Join-Path $work 'signed.apk'),
         (Join-Path $work 'aligned.apk')
     ) 'apksigner sign'

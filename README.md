@@ -9,13 +9,13 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 
 [![Release](https://img.shields.io/github/v/release/Mextrim/Mex-Player-VK?style=for-the-badge&color=2787F5&label=Релиз)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-VKPlayer.exe%20(4.0%20MB)-00D4FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
-[![Android](https://img.shields.io/badge/Android-Universal%20APK%20(5.2%20MB)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
+[![Android](https://img.shields.io/badge/Android-MPlayer%20APK-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
 [![Android Auto](https://img.shields.io/badge/Android%20Auto-Поддерживается-7C3AED?style=for-the-badge&logo=androidauto&logoColor=white)](#-android--android-auto)
 
 <br/>
 
 [⬇️ Скачать для Windows (EXE)](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/VKPlayer.exe) &nbsp;•&nbsp;
-[📱 Скачать APK для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-Universal.apk) &nbsp;•&nbsp;
+[📱 Скачать APK для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-MPlayer.apk) &nbsp;•&nbsp;
 [🧹 Скачать очистку кэша Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Cache-Cleaner-v1.0.0.apk) &nbsp;•&nbsp;
 [🍎 Открыть веб-приложение для iPhone](https://mextrim.github.io/Mex-Player-VK/) &nbsp;•&nbsp;
 [📦 Все релизы](https://github.com/Mextrim/Mex-Player-VK/releases)
@@ -105,7 +105,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 
 Утилита не удаляет личные файлы, музыку, фотографии или данные приложений.
 
-- **APK `MexPlayer-Android-Universal.apk`** для Android 5.0 и новее (API 21+); отдельный ID пакета устраняет конфликт подписи со старыми установками и позволяет поставить новую версию рядом.
+- **APK `MexPlayer-Android-MPlayer.apk`** для Android 5.0 и новее (API 21+); отдельные ключ, ID пакета, WebView-адрес `/mplayer` и каталог офлайн-кэша.
 - **Офлайн-кэш VK Музыки** — сохраняйте отдельные треки или всю медиатеку в локальный кэш и слушайте музыку без интернета с плавной перемоткой.
 - **Скачивание треков VK в MP3** — сохранение файлов `Исполнитель - Название.mp3` в папку `Download/Mex Player/` (из кэша — мгновенно и даже офлайн).
 - **Русскоязычный интерфейс** — быстрый доступ к чартам, радиостанциям, VK и локальной музыке; 8 цветовых тем.
@@ -148,7 +148,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 
 ### Android
 1. Новый APK ставится как отдельное приложение, поэтому удалять старую версию не нужно. Данные и вход VK из старой версии автоматически не переносятся.
-2. Нажмите [**Скачать Mex Player для Android**](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-Universal.apk) и откройте APK из загрузок.
+2. Нажмите [**Скачать MexPlayer M для Android**](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-MPlayer.apk) и откройте APK из загрузок.
 3. При запросе Android разрешите установку приложений для браузера или файлового менеджера, которым скачали APK, затем вернитесь к установщику и нажмите **Установить**.
 
 ---

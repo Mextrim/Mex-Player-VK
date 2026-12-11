@@ -47,6 +47,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37457;
+    private static final String WEB_PATH = "/mplayer";
     public static final String APP_VERSION = "1.9.17";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
@@ -68,8 +69,10 @@ public class LocalServer {
     public LocalServer(Context ctx) {
         this.context = ctx.getApplicationContext();
         this.assets = this.context.getAssets();
-        this.sessionFile = new File(this.context.getFilesDir(), "vk_session.json");
-        this.cacheDir = new File(this.context.getFilesDir(), "audio_cache");
+        File appDataDir = new File(this.context.getFilesDir(), "mplayer");
+        if (!appDataDir.exists()) appDataDir.mkdirs();
+        this.sessionFile = new File(appDataDir, "vk_session.json");
+        this.cacheDir = new File(appDataDir, "audio_cache");
         if (!this.cacheDir.exists()) this.cacheDir.mkdirs();
         this.cacheIndexFile = new File(this.cacheDir, "index.json");
     }
@@ -184,6 +187,12 @@ public class LocalServer {
             int qIdx = fullPath.indexOf('?');
             String path = qIdx >= 0 ? fullPath.substring(0, qIdx) : fullPath;
             String query = qIdx >= 0 ? fullPath.substring(qIdx + 1) : "";
+
+            if (path.equals(WEB_PATH)) {
+                path = "/";
+            } else if (path.startsWith(WEB_PATH + "/")) {
+                path = path.substring(WEB_PATH.length());
+            }
 
             if ("OPTIONS".equalsIgnoreCase(method)) {
                 String resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nConnection: close\r\n\r\n";
@@ -391,7 +400,7 @@ public class LocalServer {
                         t.put("artist", artist);
                         t.put("album", album != null ? album : "Локальные треки");
                         t.put("duration", (int) (durMs / 1000));
-                        t.put("src", "http://127.0.0.1:" + PORT + "/api/local_file?id=" + id);
+                        t.put("src", "http://127.0.0.1:" + PORT + WEB_PATH + "/api/local_file?id=" + id);
                         t.put("cover", "");
                         tracks.put(t);
                         count++;
@@ -575,7 +584,7 @@ public class LocalServer {
                     item.put("size", sz);
                     cleaned.put(item);
                     JSONObject view = new JSONObject(item.toString());
-                    view.put("src", "http://127.0.0.1:" + PORT + "/api/cache_file?key=" + URLEncoder.encode(key, "UTF-8"));
+                    view.put("src", "http://127.0.0.1:" + PORT + WEB_PATH + "/api/cache_file?key=" + URLEncoder.encode(key, "UTF-8"));
                     view.put("cached", true);
                     outTracks.put(view);
                 } catch (Exception ignored) {}
@@ -652,7 +661,7 @@ public class LocalServer {
             res.put("ok", true);
             res.put("key", key);
             res.put("size", size);
-            res.put("src", "http://127.0.0.1:" + PORT + "/api/cache_file?key=" + URLEncoder.encode(key, "UTF-8"));
+            res.put("src", "http://127.0.0.1:" + PORT + WEB_PATH + "/api/cache_file?key=" + URLEncoder.encode(key, "UTF-8"));
         } catch (Exception e) {
             try {
                 res.put("ok", false);
