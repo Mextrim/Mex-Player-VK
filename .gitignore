@@ -8,6 +8,8 @@ current_track.txt
 *.jks
 *.p12
 android/signing/*.password
+android/signing/mexplayer-mplayer-signing.properties
+android/signing/mexplayer-next-signing.properties
 android/signing/keystore.properties
 android/signing/mexplayer-release-key.pem
 android/signing/mexplayer-release-key-pkcs8.pem

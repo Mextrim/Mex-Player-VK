@@ -1,0 +1,95 @@
+import java.util.Properties
+
+plugins {
+    id 'com.android.application'
+}
+
+def signingPropertiesFile = rootProject.file('../android/signing/mexplayer-next-signing.properties')
+def signingProperties = new Properties()
+if (signingPropertiesFile.exists()) {
+    signingPropertiesFile.withInputStream { signingProperties.load(it) }
+}
+
+def webSourceDir = project.file('../../ui')
+def androidSourceDir = project.file('../../android/src')
+def stagedWebAssets = layout.buildDirectory.dir('generated/mexplayerAssets')
+def stagedAndroidSources = layout.buildDirectory.dir('generated/mexplayerJava')
+
+tasks.register('stageWebAssets', Copy) {
+    from webSourceDir
+    into stagedWebAssets.map { it.dir('www') }
+    doLast {
+        def indexFile = stagedWebAssets.get().file('www/index.html').asFile
+        def appJsFile = stagedWebAssets.get().file('www/app.js').asFile
+        [indexFile, appJsFile].each { file ->
+            def text = file.getText('UTF-8')
+                    .replace('Mex Player', 'Mex Player Next')
+                    .replace('v1.9.17', 'v3.0.0')
+            file.setText(text, 'UTF-8')
+        }
+    }
+}
+
+tasks.register('stageAndroidSources', Copy) {
+    from androidSourceDir
+    into stagedAndroidSources
+    doLast {
+        def serverFile = stagedAndroidSources.get().file('com/mexplayer/app/LocalServer.java').asFile
+        def text = serverFile.getText('UTF-8')
+                .replace('APP_VERSION = "1.9.17"', 'APP_VERSION = "3.0.0"')
+                .replace('PORT = 37457', 'PORT = 37501')
+                .replace('getFilesDir(), "mplayer"', 'getFilesDir(), "mplayer-next"')
+        serverFile.setText(text, 'UTF-8')
+    }
+}
+
+android {
+    namespace 'com.mexplayer.app'
+    compileSdk 37
+
+    defaultConfig {
+        applicationId 'com.mexplayer.next'
+        minSdk 21
+        targetSdk 35
+        versionCode 1
+        versionName '3.0.0'
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs = ['src/main/java', stagedAndroidSources]
+            res.srcDirs = ['src/main/res', '../../android/res']
+            assets.srcDir(stagedWebAssets)
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (signingPropertiesFile.exists()) {
+                storeFile rootProject.file(signingProperties.getProperty('storeFile'))
+                storePassword signingProperties.getProperty('storePassword')
+                keyAlias signingProperties.getProperty('keyAlias')
+                keyPassword signingProperties.getProperty('keyPassword')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingPropertiesFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn tasks.named('stageWebAssets')
+    dependsOn tasks.named('stageAndroidSources')
+}

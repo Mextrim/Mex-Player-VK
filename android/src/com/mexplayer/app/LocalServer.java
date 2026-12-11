@@ -1433,6 +1433,7 @@ public class LocalServer {
             String notes = rel.optString("body", "");
             String releasePackage = "";
             String releaseAssetName = "";
+            String releaseVersion = "";
             boolean hasPackageMetadata = false;
             boolean packageMatches = false;
             String installedPackage = context.getPackageName();
@@ -1445,12 +1446,16 @@ public class LocalServer {
                 } else if (trimmed.startsWith("Android-Asset:")) {
                     String assetForPackage = trimmed.substring("Android-Asset:".length()).trim();
                     if (releasePackage.equals(installedPackage)) releaseAssetName = assetForPackage;
+                } else if (trimmed.startsWith("Android-Version:")) {
+                    String versionForPackage = trimmed.substring("Android-Version:".length()).trim();
+                    if (releasePackage.equals(installedPackage)) releaseVersion = versionForPackage;
                 }
             }
             if (hasPackageMetadata && !packageMatches) {
                 return "{\"ok\":true,\"platform\":\"android\",\"current_version\":\"" + APP_VERSION
                         + "\",\"latest_version\":\"" + APP_VERSION + "\",\"has_update\":false}";
             }
+            String appLatestVersion = releaseVersion.isEmpty() ? latest : releaseVersion;
             String downloadUrl = "";
             JSONArray assets = rel.optJSONArray("assets");
             if (assets != null) {
@@ -1469,8 +1474,8 @@ public class LocalServer {
             out.put("ok", true);
             out.put("platform", "android");
             out.put("current_version", APP_VERSION);
-            out.put("latest_version", latest);
-            out.put("has_update", isNewerVersion(APP_VERSION, latest) && !downloadUrl.isEmpty());
+            out.put("latest_version", appLatestVersion);
+            out.put("has_update", isNewerVersion(APP_VERSION, appLatestVersion) && !downloadUrl.isEmpty());
             out.put("download_url", downloadUrl);
             out.put("release_url", releaseUrl);
             out.put("notes", notes);

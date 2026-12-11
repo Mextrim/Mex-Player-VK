@@ -1,0 +1,75 @@
+name: Mex Player Next Android APK
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'android-native/**'
+      - 'android/src/**'
+      - 'android/res/**'
+      - 'ui/**'
+      - '.github/workflows/android-next.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 17 SDK
+        run: sdkmanager 'platforms;android-37' 'build-tools;37.0.0'
+
+      - name: Prepare local release signing
+        env:
+          MPLAYER_NEXT_KEYSTORE_BASE64: ${{ secrets.MPLAYER_NEXT_KEYSTORE_BASE64 }}
+          MPLAYER_NEXT_KEYSTORE_PASSWORD: ${{ secrets.MPLAYER_NEXT_KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$MPLAYER_NEXT_KEYSTORE_BASE64"
+          test -n "$MPLAYER_NEXT_KEYSTORE_PASSWORD"
+          printf '%s' "$MPLAYER_NEXT_KEYSTORE_BASE64" | base64 --decode > android/signing-next.p12
+          mkdir -p android/signing
+          mv android/signing-next.p12 android/signing/mexplayer-next-release.p12
+          cat > android/signing/mexplayer-next-signing.properties <<EOF
+          storeFile=../android/signing/mexplayer-next-release.p12
+          storePassword=$MPLAYER_NEXT_KEYSTORE_PASSWORD
+          keyAlias=next
+          keyPassword=$MPLAYER_NEXT_KEYSTORE_PASSWORD
+          EOF
+
+      - name: Build signed APK
+        run: gradle --no-daemon :app:assembleRelease
+        working-directory: android-native
+
+      - name: Verify and stage APK
+        run: |
+          apk='android-native/app/build/outputs/apk/release/app-release.apk'
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$apk"
+          mkdir -p artifacts/android-next-v3.0.0
+          cp "$apk" artifacts/android-next-v3.0.0/MexPlayer-Android-Next.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MexPlayer-Android-Next-v3.0.0
+          path: artifacts/android-next-v3.0.0/MexPlayer-Android-Next.apk
+          if-no-files-found: error

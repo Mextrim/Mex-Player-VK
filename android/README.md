@@ -20,24 +20,17 @@ installers. Android versions older than 5.0 are not supported.
 Android treats a different application id as a separate app. Existing app data
 and VK sign-in are not transferred automatically.
 
-## MexPlayer M profile
+## Mex Player Next Gradle project
 
-The fresh-install `MexPlayer M` build uses application id
-`com.mexplayer.mplayer`, starts from `http://127.0.0.1:37457/mplayer/`, and
-stores its VK session and offline cache under the app's `files/mplayer/`
-directory. It has a dedicated signing key at
-`android/signing/mexplayer-mplayer-release.p12`; its local password is stored
-in the ignored `mexplayer-mplayer.password` file. Back up both securely: the
-private key is required to publish future updates for this application id.
+The new Gradle project is in `android-native/`. The `Mex Player Next` build uses
+application id `com.mexplayer.next`, starts at
+`http://127.0.0.1:37501/mplayer/`, and stores its VK session and offline cache
+under the app's `files/mplayer-next/` directory. It has an independent signing
+key at `android/signing/mexplayer-next-release.p12`; its password is in the
+ignored local file `mexplayer-next.password`. Back up both securely: this key
+is required for future updates of this app.
 
 ```powershell
-$keyPassword = Get-Content android\signing\mexplayer-mplayer.password -Raw
-powershell -ExecutionPolicy Bypass -File android\build.ps1 `
-  -ApplicationId com.mexplayer.mplayer -AppLabel 'MexPlayer M' `
-  -VersionName 1.9.17 -VersionCode 1 `
-  -MinSdkVersion 21 -TargetSdkVersion 35 `
-  -KeyStorePath android\signing\mexplayer-mplayer-release.p12 `
-  -KeyAlias mplayer -KeyStorePassword $keyPassword `
-  -Output artifacts\android-mplayer-v1.9.17\MexPlayer-Android-MPlayer.apk
-Remove-Variable keyPassword
+cd android-native
+gradle --no-daemon :app:assembleRelease
 ```
