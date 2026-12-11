@@ -23,7 +23,7 @@ tasks.register('stageWebAssets', Copy) {
         def appJsFile = stagedWebAssets.get().file('www/app.js').asFile
         [indexFile, appJsFile].each { file ->
             def text = file.getText('UTF-8')
-                    .replace('v1.9.17', 'v3.0.3')
+                    .replace('v1.9.18', 'v3.0.3')
             file.setText(text, 'UTF-8')
         }
     }
