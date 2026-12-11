@@ -376,7 +376,7 @@ const radioStations = [
     subtitle: "Твоё радио, которое точно тебе понравится",
     genre: "top",
     badge: "LIVE 24/7",
-    cover: "/radio_logos/tvoefm.svg?v=1.9.14",
+    cover: "/radio_logos/tvoefm.svg?v=1.9.15",
     src: "https://tvoefm.fun/stream"
   },
   {
@@ -4282,10 +4282,41 @@ function showToast(message, icon = 'fa-solid fa-circle-check', force = false) {
 
 // Current VK Session
 let currentSession = null;
+let isSavingVkToken = false;
+let vkTokenSaveTimeout = null;
+let lastRenderedVkTracksSignature = '';
+
+function getVkTracksSignature(tracks) {
+  if (!Array.isArray(tracks) || tracks.length === 0) return '';
+  let hash = 2166136261;
+  for (const track of tracks) {
+    const key = `${track.owner_id || ''}:${track.id || ''}:${track.title || ''}:${track.artist || ''};`;
+    for (let i = 0; i < key.length; i++) {
+      hash ^= key.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+  }
+  return `${tracks.length}:${hash >>> 0}`;
+}
+
+function finishVkTokenSave() {
+  isSavingVkToken = false;
+  if (vkTokenSaveTimeout) {
+    clearTimeout(vkTokenSaveTimeout);
+    vkTokenSaveTimeout = null;
+  }
+  const btnSave = document.getElementById('btnSaveVkToken');
+  if (btnSave) {
+    btnSave.disabled = false;
+    btnSave.removeAttribute('aria-busy');
+  }
+}
 
 function applySession(session) {
   currentSession = session;
   if (!session || !session.token || !session.connected) {
+    lastRenderedVkTracksSignature = '';
+    finishVkTokenSave();
     // Reset to disconnected
     const un = document.getElementById('userName');
     if (un) un.textContent = "Вход через VK ID";
@@ -4354,18 +4385,21 @@ function applySession(session) {
 
   const btnSave = document.getElementById('btnSaveVkToken');
   if (btnSave) {
+    finishVkTokenSave();
     btnSave.innerHTML = '<i class="fa-solid fa-circle-check" style="margin-right:6px"></i> Токен сохранен и активен';
     btnSave.style.background = "linear-gradient(135deg, #2ed573, #10ac84)";
   }
 
   // Update audio tracks if present in session
   if (session.tracks && Array.isArray(session.tracks) && session.tracks.length > 0) {
-    myMusicTracks = session.tracks.map((t, idx) => mapVkApiTrack(t, idx));
-    saveMyMusic();
-    renderTrackList(myMusicTracks, 'myMusicTrackList');
-    showToast(`Загружено ${myMusicTracks.length} аудиозаписей из VK!`, 'fa-solid fa-cloud-arrow-down');
-  } else if (session.connected) {
-    renderTrackList(myMusicTracks, 'myMusicTrackList');
+    const signature = getVkTracksSignature(session.tracks);
+    if (signature !== lastRenderedVkTracksSignature) {
+      lastRenderedVkTracksSignature = signature;
+      myMusicTracks = session.tracks.map((t, idx) => mapVkApiTrack(t, idx));
+      saveMyMusic();
+      renderTrackList(myMusicTracks, 'myMusicTrackList');
+      showToast(`Загружено ${myMusicTracks.length} аудиозаписей из VK!`, 'fa-solid fa-cloud-arrow-down');
+    }
   }
 
   // Refresh live VK charts & albums/playlists when session connects
@@ -4742,6 +4776,7 @@ function closeModalOnBackdrop(e, id) {
 
 // VK Token Save
 function saveVkToken() {
+  if (isSavingVkToken) return;
   const tokenInput = document.getElementById('vkTokenInput');
   let val = tokenInput ? tokenInput.value.trim() : '';
   if (!val) {
@@ -4749,16 +4784,9 @@ function saveVkToken() {
     return;
   }
 
-  let token = val;
   let userId = null;
 
-  // Extract from full URL: https://oauth.vk.ru/blank.html#access_token=...&expires_in=...&user_id=...
-  if (val.includes('access_token=')) {
-    const match = val.match(/access_token=([^&]+)/);
-    if (match && match[1]) {
-      token = match[1];
-    }
-  }
+  // Extract the optional account ID; the backend normalizes access_token from pasted URLs.
   if (val.includes('user_id=')) {
     const userMatch = val.match(/user_id=([^&#]+)/);
     if (userMatch && userMatch[1]) {
@@ -4766,38 +4794,48 @@ function saveVkToken() {
     }
   }
 
-  // Update button state immediately
+  // Keep the window responsive while the backend validates the token and fetches VK data.
+  isSavingVkToken = true;
   const btnSave = document.getElementById('btnSaveVkToken');
   if (btnSave) {
-    btnSave.innerHTML = '<i class="fa-solid fa-check" style="margin-right:6px"></i> ✓ Токен сохранен!';
-    btnSave.style.background = 'linear-gradient(135deg, #2ed573, #10ac84)';
+    btnSave.disabled = true;
+    btnSave.setAttribute('aria-busy', 'true');
+    btnSave.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin" style="margin-right:7px"></i>Подключаем VK…';
+    btnSave.style.background = '';
   }
 
-  // Immediate optimistic update so user sees instant feedback
-  applySession({
-    token: token,
-    user_id: userId,
-    full_name: userId ? `VK ID: ${userId}` : "VK ID Активен",
-    connected: true,
-    tracks: myMusicTracks
-  });
+  vkTokenSaveTimeout = setTimeout(() => {
+    finishVkTokenSave();
+    if (btnSave) btnSave.innerHTML = '<i class="fa-solid fa-rotate" style="margin-right:6px"></i>Повторить подключение';
+    showToast('VK отвечает дольше обычного. Приложение продолжает работать; попробуйте обновить вход позже.', 'fa-solid fa-clock');
+  }, 60000);
 
-  // Persist vk_session.json & vk_token.txt and fetch VK profile & tracks
-  ipcSend('save_token', { token: val, user_id: userId });
-  fetch(`${LOCAL_API_BASE}/api/save_token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: val, user_id: userId })
-  }).then(() => {
-    setTimeout(loadSavedSession, 1500);
-  }).catch(() => {});
+  const onAccepted = () => {
+    showToast('Токен принят. Загружаем музыку VK в фоне…', 'fa-solid fa-cloud-arrow-down');
+    setTimeout(() => closeModal('authModal'), 500);
+  };
 
-  showToast("✓ Токен успешно сохранен и подключен!");
-
-  // Smoothly close modal after successful save
-  setTimeout(() => {
-    closeModal('authModal');
-  }, 650);
+  if (window.MexAndroid) {
+    // The Android bridge owns this request and refreshes the session when it is accepted.
+    ipcSend('save_token', { token: val, user_id: userId });
+    onAccepted();
+  } else {
+    // On desktop, use the local API once. Sending both IPC and HTTP duplicated the
+    // 1,000-track VK fetch and blocked the UI with repeated session updates.
+    fetch(`${LOCAL_API_BASE}/api/save_token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: val, user_id: userId })
+    }).then(response => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      onAccepted();
+    }).catch(error => {
+      finishVkTokenSave();
+      if (btnSave) btnSave.innerHTML = '<i class="fa-solid fa-floppy-disk" style="margin-right:6px"></i>Сохранить токен';
+      showToast('Не удалось отправить токен. Проверьте соединение и повторите попытку.', 'fa-solid fa-triangle-exclamation');
+      console.warn('saveVkToken error:', error);
+    });
+  }
 }
 
 function disconnectVk() {
@@ -5291,6 +5329,7 @@ function initApp() {
     });
 
     tokenInput.addEventListener('input', () => {
+      if (isSavingVkToken) return;
       const btnSave = document.getElementById('btnSaveVkToken');
       if (!btnSave) return;
       const current = currentSession ? currentSession.token : '';
@@ -5457,7 +5496,7 @@ function isVersionOlderThan(version, minimum) {
 }
 
 function openLatestAndroidApk() {
-  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.14.apk';
+  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.15.apk';
   closeModal('legacyAndroidUpdateModal');
   if (window.MexAndroid && window.MexAndroid.openExternalUrl) {
     window.MexAndroid.openExternalUrl(url);
