@@ -1,4 +1,4 @@
-const CACHE = 'mex-player-iphone-v4';
+const CACHE = 'mex-player-pwa-v1';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './radio-stations.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {
@@ -6,7 +6,7 @@ self.addEventListener('install', event => {
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('mex-player-iphone-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => (key.startsWith('mex-player-iphone-') || key.startsWith('mex-player-pwa-')) && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', event => {

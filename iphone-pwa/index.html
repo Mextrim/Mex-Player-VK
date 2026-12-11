@@ -7,12 +7,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Mex Player">
-  <meta name="description" content="VK Музыка, радио и избранное — Mex Player для iPhone.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="description" content="VK Музыка, радио и избранное — Mex Player для телефона.">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="stylesheet" href="./style.css">
-  <title>Mex Player — музыка на iPhone</title>
+  <title>Mex Player — музыка рядом</title>
 </head>
 <body>
   <main class="app-shell">
@@ -21,18 +22,18 @@
         <img src="./icon-180.png" alt="" width="42" height="42">
         <span><b>Mex Player</b><small>музыка рядом</small></span>
       </a>
-      <button class="icon-button" id="installHelp" aria-label="Как установить" title="Как установить на iPhone">
+      <button class="icon-button" id="installHelp" aria-label="Установить приложение" title="Установить приложение">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5h14v-5"/></svg>
       </button>
     </header>
 
     <section class="install-card" id="installCard">
       <button class="dismiss" id="dismissInstall" aria-label="Скрыть">×</button>
-      <span class="eyebrow">ВАШ ПЛЕЕР НА IPHONE</span>
+      <span class="eyebrow">ВАШ МУЗЫКАЛЬНЫЙ ПЛЕЕР</span>
       <h1>Музыка<br>в твоём ритме</h1>
-      <p>VK Музыка, 61 радиостанция и избранное в удобном плеере для iPhone.</p>
-      <button class="install-button" id="installButton"><span class="share-glyph">↑</span> Добавить на экран «Домой»</button>
-      <small class="install-note">Откройте эту страницу в Safari → «Поделиться» → «На экран Домой».</small>
+      <p>VK Музыка, 61 радиостанция и избранное — на iPhone и Android.</p>
+      <button class="install-button" id="installButton"><span class="share-glyph">↓</span> Установить приложение</button>
+      <small class="install-note" id="installNote">Откройте меню браузера и выберите «Установить приложение» или «Добавить на главный экран».</small>
     </section>
 
     <nav class="tabs" aria-label="Разделы">
@@ -83,7 +84,7 @@
         <label class="vk-token-label" for="vkTokenInput">Ссылка возврата или access token</label>
         <input class="vk-token-input" id="vkTokenInput" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Вставьте сюда, не в чат">
         <button class="install-button vk-connect" id="vkConnectButton">Подключить аккаунт</button>
-        <small class="vk-privacy">Токен хранится только на этом устройстве в Safari и отправляется напрямую в VK API, не на сервер Mex Player. Никому не пересылайте его.</small>
+        <small class="vk-privacy">Токен хранится только в браузере на этом устройстве и отправляется напрямую в VK API, не на сервер Mex Player. Никому не пересылайте его.</small>
       </div>
 
       <div class="vk-library hidden" id="vkLibrary">

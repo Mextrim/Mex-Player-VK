@@ -17,6 +17,7 @@
 html { min-height: 100%; background: var(--bg); -webkit-text-size-adjust: 100%; }
 body {
   min-width: 320px;
+  min-height: 100vh;
   min-height: 100dvh;
   margin: 0;
   padding: 0 0 calc(112px + var(--safe-bottom));
@@ -91,6 +92,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
 .station-meta { padding: 9px 2px 2px; }
 .station-title { display: block; overflow: hidden; font-size: 11px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
 .station-subtitle { display: block; overflow: hidden; margin-top: 4px; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.station-now-playing { display: block; overflow: hidden; margin-top: 4px; color: #58d7c4; font-size: 9px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .station-card.playing { border-color: rgba(62, 201, 218, .62); box-shadow: 0 0 0 1px rgba(62,201,218,.08), 0 9px 24px rgba(16,161,188,.12); }
 .station-card.playing .station-play { background: linear-gradient(135deg, #25c9a1, #19a78d); }
 .empty-state { padding: 25px 18px; color: var(--muted); font-size: 11px; line-height: 1.5; text-align: center; }

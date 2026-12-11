@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const audio = $('#audioPlayer');
-const state = { stations: [], genre: 'all', query: '', favorites: new Set(), currentId: null, currentType: null, toastTimer: 0, volume: 1, vkToken: '', vkUserId: '', vkMode: 'mine', vkTracks: [], vkOffset: 0, vkTotal: 0, vkPlaylists: [], vkQueue: [], vkQueueIndex: -1, vkJsonpSeq: 0, vkRefreshPending: false, vkInitialized: false };
+const state = { stations: [], genre: 'all', query: '', favorites: new Set(), currentId: null, currentType: null, toastTimer: 0, volume: 1, tvoeFmTrack: null, installPrompt: null, vkToken: '', vkUserId: '', vkMode: 'mine', vkTracks: [], vkOffset: 0, vkTotal: 0, vkPlaylists: [], vkQueue: [], vkQueueIndex: -1, vkJsonpSeq: 0, vkRefreshPending: false, vkInitialized: false };
 
 try { state.favorites = new Set(JSON.parse(localStorage.getItem('mex-iphone-favorites') || '[]')); } catch { state.favorites = new Set(); }
 try { state.vkToken = localStorage.getItem('mex-iphone-vk-token') || ''; state.vkUserId = localStorage.getItem('mex-iphone-vk-user') || ''; } catch { /* private browsing can disable storage */ }
@@ -65,9 +65,12 @@ function configureVolumeControls() {
     $('#volumeNote').textContent = 'Измените громкость ползунком или кнопками.';
   } else {
     row.classList.add('hidden');
-    $('#volumeButton').title = 'Изменить громкость кнопками iPhone';
-    $('#volumeButton').setAttribute('aria-label', 'Громкость управляется кнопками iPhone');
-    $('#volumeNote').textContent = 'Safari на iPhone не даёт веб-приложениям менять системную громкость. Используйте боковые кнопки iPhone или ползунок в Пункте управления.';
+    const volumeHelp = /Android/i.test(navigator.userAgent)
+      ? 'Этот браузер не даёт менять громкость из плеера. Используйте кнопки громкости телефона.'
+      : 'Safari на iPhone не даёт веб-приложениям менять системную громкость. Используйте боковые кнопки iPhone или ползунок в Пункте управления.';
+    $('#volumeButton').title = 'Изменить системную громкость';
+    $('#volumeButton').setAttribute('aria-label', 'Громкость управляется устройством');
+    $('#volumeNote').textContent = volumeHelp;
   }
 }
 
@@ -93,7 +96,7 @@ function stationCard(station) {
       <button class="station-play" data-action="play" aria-label="Слушать ${safeText(station.title)}">${isPlaying ? icons.pause : icons.play}</button>
     </div>
     <button class="station-favorite${state.favorites.has(station.id) ? ' active' : ''}" data-action="favorite" aria-label="${state.favorites.has(station.id) ? 'Убрать из' : 'Добавить в'} избранное">${state.favorites.has(station.id) ? '♥' : '♡'}</button>
-    <div class="station-meta"><span class="station-title">${safeText(station.title)}</span><span class="station-subtitle">${safeText(station.subtitle)}</span></div>
+    <div class="station-meta"><span class="station-title">${safeText(station.title)}</span><span class="station-subtitle">${safeText(station.subtitle)}</span>${station.id === 'tvoefm' && state.tvoeFmTrack ? `<span class="station-now-playing">♫ ${safeText(state.tvoeFmTrack.artist ? `${state.tvoeFmTrack.artist} — ` : '')}${safeText(state.tvoeFmTrack.title)}</span>` : ''}</div>
   </article>`;
 }
 
@@ -130,15 +133,39 @@ async function playStation(station) {
   state.currentType = 'radio';
   audio.src = station.src;
   $('#playerArt').src = station.cover;
-  $('#playerTitle').textContent = station.title;
-  $('#playerSubtitle').textContent = station.subtitle;
+  const liveTrack = station.id === 'tvoefm' ? state.tvoeFmTrack : null;
+  $('#playerTitle').textContent = liveTrack?.title || station.title;
+  $('#playerSubtitle').textContent = liveTrack ? `${liveTrack.artist ? `${liveTrack.artist} · ` : ''}${station.title}` : station.subtitle;
   $('#liveLabel').textContent = 'ПРЯМОЙ ЭФИР · LIVE';
   $('#playButton').disabled = false;
-  setMediaSession(station.title, station.subtitle, station.cover);
+  setMediaSession(liveTrack?.title || station.title, liveTrack ? `${liveTrack.artist ? `${liveTrack.artist} · ` : ''}${station.title}` : station.subtitle, station.cover);
   renderStations();
   try { await audio.play(); }
   catch { toast('Нажмите «Воспроизвести», чтобы начать эфир.'); }
   updatePlayerButtons();
+}
+
+async function refreshTvoeFmTrack() {
+  try {
+    const response = await fetch('https://tvoefm.fun/api/now', { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = await response.json();
+    const title = String(data.title || data.raw_title || '').trim();
+    if (!title || data.online === false) return;
+    const track = { title, artist: String(data.artist || '').trim() };
+    if (state.tvoeFmTrack?.title === track.title && state.tvoeFmTrack?.artist === track.artist) return;
+    state.tvoeFmTrack = track;
+    if (state.stations.length) renderStations();
+    if (state.currentType === 'radio' && state.currentId === 'tvoefm') {
+      const station = state.stations.find(item => item.id === 'tvoefm');
+      if (station) {
+        const subtitle = `${track.artist ? `${track.artist} · ` : ''}${station.title}`;
+        $('#playerTitle').textContent = track.title;
+        $('#playerSubtitle').textContent = subtitle;
+        setMediaSession(track.title, subtitle, station.cover);
+      }
+    }
+  } catch { /* The station API must allow CORS for the PWA origin. */ }
 }
 
 function setMediaSession(title, artist, artwork) {
@@ -454,7 +481,7 @@ async function connectVk() {
     try {
       localStorage.setItem('mex-iphone-vk-token', state.vkToken);
       localStorage.setItem('mex-iphone-vk-user', state.vkUserId);
-    } catch { toast('VK подключён до закрытия страницы; Safari не разрешил сохранить токен.'); }
+    } catch { toast('VK подключён до закрытия страницы; браузер не разрешил сохранить токен.'); }
     setVkConnected(true);
     toast('VK подключён. Загружаю музыку…');
   } catch (error) {
@@ -575,16 +602,51 @@ function showInstallHelp() {
   $('#installCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 $('#installHelp').addEventListener('click', showInstallHelp);
-$('#installButton').addEventListener('click', showInstallHelp);
+$('#installButton').addEventListener('click', async () => {
+  if (!state.installPrompt) {
+    if (/Android/i.test(navigator.userAgent)) toast('Откройте меню браузера ⋮ и выберите «Установить приложение».');
+    else showInstallHelp();
+    return;
+  }
+  state.installPrompt.prompt();
+  const choice = await state.installPrompt.userChoice.catch(() => null);
+  state.installPrompt = null;
+  if (choice?.outcome === 'accepted') $('#installCard').classList.add('collapsed');
+});
 $('#dismissInstall').addEventListener('click', () => $('#installCard').classList.add('collapsed'));
+
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  state.installPrompt = event;
+  $('#installButton').innerHTML = '<span class="share-glyph">↓</span> Установить приложение';
+  $('#installNote').textContent = 'Нажмите кнопку — Android установит Mex Player как приложение.';
+});
+window.addEventListener('appinstalled', () => {
+  state.installPrompt = null;
+  $('#installCard').classList.add('collapsed');
+});
 
 async function boot() {
   configureVolumeControls();
+  const isInstalled = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  if (isInstalled) $('#installCard').classList.add('collapsed');
+  else if (/Android/i.test(navigator.userAgent)) {
+    $('#installButton').innerHTML = '<span class="share-glyph">↓</span> Установить приложение';
+    $('#installNote').textContent = 'Откройте меню браузера ⋮ и выберите «Установить приложение» или «Добавить на главный экран».';
+  } else if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    $('#installButton').innerHTML = '<span class="share-glyph">↑</span> Добавить на экран «Домой»';
+    $('#installNote').textContent = 'Откройте эту страницу в Safari → «Поделиться» → «На экран Домой».';
+  }
   try {
     const response = await fetch('./radio-stations.json');
     if (!response.ok) throw new Error('Station list unavailable');
     state.stations = await response.json();
     renderStations();
+    refreshTvoeFmTrack();
+    setInterval(refreshTvoeFmTrack, 20000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refreshTvoeFmTrack();
+    });
   } catch {
     toast('Не удалось загрузить список радио. Проверьте интернет.');
   }
