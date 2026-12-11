@@ -376,7 +376,7 @@ const radioStations = [
     subtitle: "Твоё радио, которое точно тебе понравится",
     genre: "top",
     badge: "LIVE 24/7",
-    cover: "/radio_logos/tvoefm.svg?v=1.9.16",
+    cover: "/radio_logos/tvoefm.svg?v=1.9.17",
     src: "https://tvoefm.fun/stream"
   },
   {
@@ -4951,6 +4951,7 @@ const DEFAULT_APP_SETTINGS = {
   animations: true,
   toasts: true
 };
+const APP_THEME_IDS = new Set(['midnight', 'cyberpunk', 'emerald', 'amethyst', 'sunset', 'light', 'material', 'flat']);
 
 let appSettings = { ...DEFAULT_APP_SETTINGS };
 
@@ -4972,13 +4973,9 @@ function saveAppSettings() {
 }
 
 function applyAppSettings() {
-  // Apply Theme
-  const theme = appSettings.theme || 'midnight';
-  if (theme === 'midnight') {
-    document.documentElement.removeAttribute('data-theme');
-  } else {
-    document.documentElement.setAttribute('data-theme', theme);
-  }
+  const theme = APP_THEME_IDS.has(appSettings.theme) ? appSettings.theme : 'midnight';
+  appSettings.theme = theme;
+  document.documentElement.setAttribute('data-theme', theme);
   document.querySelectorAll('.theme-card').forEach(card => {
     card.classList.toggle('active', card.dataset.theme === theme);
   });
@@ -5017,6 +5014,7 @@ function applyAppSettings() {
 }
 
 function setAppTheme(themeName) {
+  if (!APP_THEME_IDS.has(themeName)) return;
   appSettings.theme = themeName;
   saveAppSettings();
   applyAppSettings();
@@ -5496,7 +5494,7 @@ function isVersionOlderThan(version, minimum) {
 }
 
 function openLatestAndroidApk() {
-  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.16.apk';
+  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.17.apk';
   closeModal('legacyAndroidUpdateModal');
   if (window.MexAndroid && window.MexAndroid.openExternalUrl) {
     window.MexAndroid.openExternalUrl(url);

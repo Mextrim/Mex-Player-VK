@@ -2706,7 +2706,27 @@ body.mini-mode .player-center {
 /* ==========================================
    APP THEMES (CSS VARIABLES)
    ========================================== */
-[data-theme="cyberpunk"] {
+html[data-theme="midnight"] {
+  --bg-main: #0c0d14;
+  --bg-sidebar: #10121c;
+  --bg-card: #151824;
+  --bg-card-hover: #1e2233;
+  --bg-active: #242940;
+  --bg-input: #171a26;
+  --bg-player: #0f111a;
+  --accent: #2787f5;
+  --accent-hover: #3b97ff;
+  --accent-glow: rgba(39, 135, 245, 0.4);
+  --accent-gradient: linear-gradient(135deg, #2787f5 0%, #6851ff 100%);
+  --text-primary: #ffffff;
+  --text-secondary: #9098ac;
+  --text-muted: #5e6579;
+  --border-color: rgba(255, 255, 255, 0.07);
+  --border-active: rgba(39, 135, 245, 0.4);
+  --shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+}
+
+html[data-theme="cyberpunk"] {
   --bg-main: #090714;
   --bg-sidebar: #0e0a1e;
   --bg-card: #16102b;
@@ -2721,7 +2741,7 @@ body.mini-mode .player-center {
   --border-active: rgba(255, 0, 127, 0.5);
 }
 
-[data-theme="emerald"] {
+html[data-theme="emerald"] {
   --bg-main: #0b110e;
   --bg-sidebar: #0f1713;
   --bg-card: #131f19;
@@ -2736,7 +2756,7 @@ body.mini-mode .player-center {
   --border-active: rgba(29, 185, 84, 0.45);
 }
 
-[data-theme="amethyst"] {
+html[data-theme="amethyst"] {
   --bg-main: #0f0b1a;
   --bg-sidebar: #140f24;
   --bg-card: #1b142e;
@@ -2751,7 +2771,7 @@ body.mini-mode .player-center {
   --border-active: rgba(155, 93, 229, 0.5);
 }
 
-[data-theme="sunset"] {
+html[data-theme="sunset"] {
   --bg-main: #140e0b;
   --bg-sidebar: #1a120e;
   --bg-card: #211712;
@@ -2766,7 +2786,7 @@ body.mini-mode .player-center {
   --border-active: rgba(245, 158, 11, 0.5);
 }
 
-[data-theme="light"] {
+html[data-theme="light"] {
   --bg-main: #f3f5f9;
   --bg-sidebar: #ffffff;
   --bg-card: #ffffff;
@@ -2921,7 +2941,7 @@ body.mini-mode .player-center {
 }
 
 /* Material Design Theme */
-[data-theme="material"] {
+html[data-theme="material"] {
   --bg-main: #121212;
   --bg-sidebar: #1a1a1a;
   --bg-card: #1e1e1e;
@@ -2954,7 +2974,7 @@ body.mini-mode .player-center {
 }
 
 /* Flat Design Theme */
-[data-theme="flat"] {
+html[data-theme="flat"] {
   --bg-main: #233140;
   --bg-sidebar: #1c2833;
   --bg-card: #2c3e50;
