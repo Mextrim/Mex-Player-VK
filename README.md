@@ -15,7 +15,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 <br/>
 
 [⬇️ Скачать для Windows (EXE)](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/VKPlayer.exe) &nbsp;•&nbsp;
-[📱 Скачать APK для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.15.apk) &nbsp;•&nbsp;
+[📱 Скачать APK для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.16.apk) &nbsp;•&nbsp;
 [📦 Все релизы](https://github.com/Mextrim/Mex-Player-VK/releases)
 
 </div>
@@ -97,7 +97,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 
 ## 📱 Android + Android Auto
 
-- **APK `MexPlayer-Android-v1.9.15.apk`** для Android 5.0 и новее (API 21+); обновлён адаптивный интерфейс, с главного экрана убраны лишний бренд-бейдж и кнопка ТВОЁ ФМ, ПК больше не блокируется при подключении VK.
+- **APK `MexPlayer-Android-v1.9.16.apk`** для Android 5.0 и новее (API 21+); обновлён адаптивный интерфейс, аккуратные кнопки и удобные сенсорные зоны нажатия.
 - **Офлайн-кэш VK Музыки** — сохраняйте отдельные треки или всю медиатеку в локальный кэш и слушайте музыку без интернета с плавной перемоткой.
 - **Скачивание треков VK в MP3** — сохранение файлов `Исполнитель - Название.mp3` в папку `Download/Mex Player/` (из кэша — мгновенно и даже офлайн).
 - **Русскоязычный интерфейс** — быстрый доступ к чартам, радиостанциям, VK и локальной музыке; 8 цветовых тем.
@@ -129,8 +129,8 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 3. *(Опционально)* Подключите аккаунт VK через **«Вход через VK ID»** для доступа к чартам и вашей музыке.
 
 ### Android
-1. Если у вас версия 1.9.10 или старше, удалите её перед переходом на 1.9.15; локальные данные и офлайн-кэш будут удалены.
-2. Нажмите [**Скачать Mex Player для Android**](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.15.apk) и откройте APK из загрузок.
+1. Если у вас версия 1.9.10 или старше, удалите её перед переходом на 1.9.16; локальные данные и офлайн-кэш будут удалены.
+2. Нажмите [**Скачать Mex Player для Android**](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.16.apk) и откройте APK из загрузок.
 3. При запросе Android разрешите установку приложений для браузера или файлового менеджера, которым скачали APK, затем вернитесь к установщику и нажмите **Установить**.
 
 ---
