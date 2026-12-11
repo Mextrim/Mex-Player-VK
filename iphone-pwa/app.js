@@ -610,7 +610,6 @@ $('#volumePopover').addEventListener('click', event => event.stopPropagation());
 const themeMenu = $('#themeMenu');
 applyTheme(activeTheme);
 $('#themeToggle').addEventListener('click', event => {
-  event.stopPropagation();
   const isOpen = themeMenu.classList.toggle('hidden') === false;
   $('#themeToggle').setAttribute('aria-expanded', String(isOpen));
   showVolumePanel(false);
@@ -623,10 +622,12 @@ themeMenu.addEventListener('click', event => {
   themeMenu.classList.add('hidden');
   $('#themeToggle').setAttribute('aria-expanded', 'false');
 });
-document.addEventListener('click', () => {
-  showVolumePanel(false);
-  themeMenu.classList.add('hidden');
-  $('#themeToggle').setAttribute('aria-expanded', 'false');
+document.addEventListener('click', event => {
+  if (!event.target.closest('.player')) showVolumePanel(false);
+  if (!event.target.closest('.theme-picker')) {
+    themeMenu.classList.add('hidden');
+    $('#themeToggle').setAttribute('aria-expanded', 'false');
+  }
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !themeMenu.classList.contains('hidden')) {
