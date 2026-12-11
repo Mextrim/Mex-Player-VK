@@ -597,6 +597,40 @@ fn sanitize_mp3_filename(artist: &str, title: &str) -> String {
     cleaned
 }
 
+fn sanitize_mp3_folder_name(name: &str) -> Option<String> {
+    let mut cleaned: String = name
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            _ if c.is_control() => '_',
+            _ => c,
+        })
+        .collect();
+    cleaned = cleaned.trim().trim_matches('.').trim().to_string();
+    if cleaned.chars().count() > 80 {
+        cleaned = cleaned.chars().take(80).collect::<String>().trim().trim_matches('.').to_string();
+    }
+    if cleaned.is_empty() {
+        return None;
+    }
+    let device_name = cleaned
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    let is_reserved = matches!(device_name.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (device_name.len() == 4
+            && (device_name.starts_with("COM") || device_name.starts_with("LPT"))
+            && device_name.as_bytes()[3].is_ascii_digit()
+            && device_name.as_bytes()[3] != b'0');
+    if is_reserved {
+        cleaned.insert(0, '_');
+    }
+    Some(cleaned)
+}
+
 static MP3_DOWNLOAD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static MP3_DOWNLOAD_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -672,13 +706,20 @@ fn download_mp3_track(
     title: &str,
     owner_id: &str,
     audio_id: &str,
+    collection_folder: &str,
     app_dir: &Path,
 ) -> serde_json::Value {
     let _download_guard = match MP3_DOWNLOAD_LOCK.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
-    let dir = mp3_downloads_dir(app_dir);
+    let base_dir = mp3_downloads_dir(app_dir);
+    let dir = sanitize_mp3_folder_name(collection_folder)
+        .map(|folder| base_dir.join(folder))
+        .unwrap_or(base_dir);
+    if let Err(error) = fs::create_dir_all(&dir) {
+        return serde_json::json!({ "ok": false, "error": format!("Не удалось создать папку загрузки: {}", error) });
+    }
     let filename = sanitize_mp3_filename(artist, title);
     let target = dir.join(&filename);
     let request_id = MP3_DOWNLOAD_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1467,10 +1508,11 @@ fn start_obs_server(deps: ObsServerDeps) {
                             let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("");
                             let owner_id = json_id_string(&val, "owner_id");
                             let mut audio_id = json_id_string(&val, "id");
+                            let collection_folder = val.get("collection_folder").and_then(|v| v.as_str()).unwrap_or("");
                             if audio_id.is_empty() {
                                 audio_id = json_id_string(&val, "audio_id");
                             }
-                            download_mp3_track(url, artist, title, &owner_id, &audio_id, &app_dir_clone)
+                            download_mp3_track(url, artist, title, &owner_id, &audio_id, collection_folder, &app_dir_clone)
                         } else {
                             serde_json::json!({ "ok": false, "error": "Некорректный запрос" })
                         };

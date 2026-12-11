@@ -498,6 +498,28 @@ public class LocalServer {
         return base;
     }
 
+    private String sanitizeMp3FolderName(String raw) {
+        if (raw == null) return "";
+        String folder = raw.trim().replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", "_");
+        StringBuilder safe = new StringBuilder();
+        for (int i = 0; i < folder.length();) {
+            int cp = folder.codePointAt(i);
+            safe.appendCodePoint(Character.isISOControl(cp) ? '_' : cp);
+            i += Character.charCount(cp);
+        }
+        folder = safe.toString().trim();
+        while (folder.endsWith(".") || folder.endsWith(" ")) folder = folder.substring(0, folder.length() - 1).trim();
+        int count = folder.codePointCount(0, folder.length());
+        if (count > 80) folder = folder.substring(0, folder.offsetByCodePoints(0, 80)).trim();
+        if (folder.isEmpty()) return "";
+        String deviceName = folder.split("\\.", 2)[0].toUpperCase(java.util.Locale.ROOT);
+        if (deviceName.equals("CON") || deviceName.equals("PRN") || deviceName.equals("AUX") || deviceName.equals("NUL")
+                || deviceName.matches("(?:COM|LPT)[1-9]")) {
+            folder = "_" + folder;
+        }
+        return folder;
+    }
+
     private JSONArray loadCacheIndexLocked() {
         if (!cacheIndexFile.exists()) return new JSONArray();
         try (FileInputStream fis = new FileInputStream(cacheIndexFile)) {
@@ -868,6 +890,7 @@ public class LocalServer {
             String title = req.optString("title", "");
             String key = sanitizeCacheKey(req.optString("key", ""));
             String filename = sanitizeMp3Name(artist, title);
+            String collectionFolder = sanitizeMp3FolderName(req.optString("collection_folder", ""));
             String ownerId = req.optString("owner_id", "").trim();
             String audioId = req.optString("id", "").trim();
             if (audioId.isEmpty()) audioId = req.optString("audio_id", "").trim();
@@ -953,7 +976,9 @@ public class LocalServer {
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
                 cv.put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg");
-                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Mex Player");
+                String relativePath = Environment.DIRECTORY_DOWNLOADS + "/Mex Player";
+                if (!collectionFolder.isEmpty()) relativePath += "/" + collectionFolder;
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
                 Uri uri = null;
                 try {
                     uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
@@ -962,11 +987,13 @@ public class LocalServer {
                     ContentValues cvRoot = new ContentValues();
                     cvRoot.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
                     cvRoot.put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg");
-                    cvRoot.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    String rootRelativePath = Environment.DIRECTORY_DOWNLOADS;
+                    if (!collectionFolder.isEmpty()) rootRelativePath += "/" + collectionFolder;
+                    cvRoot.put(MediaStore.MediaColumns.RELATIVE_PATH, rootRelativePath);
                     uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cvRoot);
-                    savedPath = "Download/" + filename;
+                    savedPath = rootRelativePath + "/" + filename;
                 } else {
-                    savedPath = "Download/Mex Player/" + filename;
+                    savedPath = relativePath + "/" + filename;
                 }
                 if (uri == null) throw new IOException("MediaStore insert failed");
                 try (InputStream is = new FileInputStream(sourceFile);
@@ -978,8 +1005,10 @@ public class LocalServer {
                 }
             } else {
                 File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Mex Player");
+                if (!collectionFolder.isEmpty()) dir = new File(dir, collectionFolder);
                 if (!dir.exists() && !dir.mkdirs()) {
                     dir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC);
+                    if (dir != null && !collectionFolder.isEmpty()) dir = new File(dir, collectionFolder);
                     if (dir != null && !dir.exists()) dir.mkdirs();
                 }
                 if (dir == null) throw new IOException("No writable storage directory");
@@ -999,6 +1028,7 @@ public class LocalServer {
             res.put("ok", true);
             res.put("filename", filename);
             res.put("path", savedPath);
+            res.put("dir", new File(savedPath).getParent());
             res.put("size", savedBytes);
         } catch (Exception e) {
             try {

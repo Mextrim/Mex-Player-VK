@@ -4063,7 +4063,8 @@ async function processDownloadQueue() {
         artist: job.track.artist || '',
         owner_id: job.track.owner_id || '',
         id: job.track.id || '',
-        key: job.key
+        key: job.key,
+        collection_folder: job.collectionFolder || ''
       })
     });
     const rawBody = await resp.text();
@@ -4074,9 +4075,10 @@ async function processDownloadQueue() {
 
     const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
     const where = isAndroid ? 'Download / Mex Player' : 'Музыка / Mex Player';
+    const destination = job.collectionFolder ? `${where} / ${job.collectionFolder}` : where;
     const size = data.size ? ` · ${formatBytesMb(data.size)}` : '';
     updateDownloadJobButtons(job, 'done');
-    showDownloadPill('done', `MP3 сохранён${size}`, `${data.filename || getDownloadTrackLabel(job.track)} · ${where}`, !isAndroid, 100, job.id);
+    showDownloadPill('done', `MP3 сохранён${size}`, `${data.filename || getDownloadTrackLabel(job.track)} · ${destination}`, !isAndroid, 100, job.id);
     job.resolve({ ok: true, data });
   } catch (err) {
     const message = getDownloadErrorMessage(err);
@@ -4091,7 +4093,7 @@ async function processDownloadQueue() {
 }
 
 // Downloads are queued so saving an MP3 never starts duplicate writers or competes aggressively with playback.
-function downloadTrack(e, track, btnEl) {
+function downloadTrack(e, track, btnEl, options = {}) {
   if (e) {
     e.preventDefault();
     e.stopPropagation();
@@ -4102,8 +4104,12 @@ function downloadTrack(e, track, btnEl) {
   }
 
   const key = getTrackCacheKey(track);
+  const collectionFolder = String(options.collectionFolder || '').trim();
   const existingJob = downloadJobs.get(key);
   if (existingJob) {
+    if (existingJob.collectionFolder !== collectionFolder) {
+      return existingJob.promise.then(() => downloadTrack(null, track, btnEl, options));
+    }
     if (btnEl) existingJob.buttons.add(btnEl);
     updateDownloadJobButtons(existingJob, existingJob === activeDownloadJob ? 'loading' : 'queued');
     showDownloadJobStatus(existingJob);
@@ -4123,6 +4129,7 @@ function downloadTrack(e, track, btnEl) {
     key,
     track,
     srcUrl,
+    collectionFolder,
     buttons: new Set(btnEl ? [btnEl] : []),
     promise: null,
     resolve: null
@@ -4173,7 +4180,7 @@ function setBatchButtonLoading(button, loading, label) {
   }
 }
 
-async function downloadTrackCollection(tracks, label, button) {
+async function downloadTrackCollection(tracks, label, button, collectionFolder = '') {
   if (activeDownloadBatch) {
     showToast('Дождитесь завершения текущего массового скачивания', 'fa-solid fa-clock');
     return;
@@ -4190,7 +4197,8 @@ async function downloadTrackCollection(tracks, label, button) {
     total: downloadable.length,
     completed: 0,
     failed: 0,
-    currentTrack: null
+    currentTrack: null,
+    folderName: String(collectionFolder || '').trim()
   };
   activeDownloadBatch = batch;
   setBatchButtonLoading(button, true);
@@ -4208,7 +4216,7 @@ async function downloadTrackCollection(tracks, label, button) {
     );
     let result;
     try {
-      result = await downloadTrack(null, track, null);
+      result = await downloadTrack(null, track, null, { collectionFolder: batch.folderName });
     } catch (error) {
       result = { ok: false, error: getDownloadErrorMessage(error) };
     }
@@ -4218,7 +4226,8 @@ async function downloadTrackCollection(tracks, label, button) {
 
   activeDownloadBatch = null;
   const saved = batch.total - batch.failed;
-  const summary = `${saved} из ${batch.total} треков сохранено${batch.failed ? ` · ошибок: ${batch.failed}` : ''}`;
+  const folderSummary = batch.folderName ? ` · папка «${batch.folderName}»` : '';
+  const summary = `${saved} из ${batch.total} треков сохранено${batch.failed ? ` · ошибок: ${batch.failed}` : ''}${folderSummary}`;
   showDownloadPill(
     batch.failed ? 'error' : 'done',
     batch.failed ? 'Скачивание завершено с ошибками' : 'Скачивание завершено',
@@ -4228,7 +4237,7 @@ async function downloadTrackCollection(tracks, label, button) {
     batch.id
   );
   setBatchButtonLoading(button, false);
-  showToast(summary, batch.failed ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-circle-check');
+  showToast(escapeHtml(summary), batch.failed ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-circle-check');
 }
 
 function downloadAllVkMusic(button) {
@@ -4245,7 +4254,8 @@ function downloadActiveVkPlaylist(button) {
     return Promise.resolve();
   }
   const kind = activeVkPlaylist.is_album ? 'альбома' : 'плейлиста';
-  return downloadTrackCollection(activeVkPlaylistTracks, `${kind} «${activeVkPlaylist.title || 'VK'}»`, button);
+  const folderName = activeVkPlaylist.title || 'VK';
+  return downloadTrackCollection(activeVkPlaylistTracks, `${kind} «${folderName}»`, button, folderName);
 }
 
 // Local Music Scan via local HTTP / IPC
