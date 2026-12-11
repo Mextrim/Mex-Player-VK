@@ -2,6 +2,20 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const audio = $('#audioPlayer');
 const state = { stations: [], genre: 'all', query: '', favorites: new Set(), currentId: null, currentType: null, toastTimer: 0, volume: 1, tvoeFmTrack: null, installPrompt: null, vkToken: '', vkUserId: '', vkMode: 'mine', vkTracks: [], vkOffset: 0, vkTotal: 0, vkPlaylists: [], vkSelectedPlaylist: null, vkSearchQuery: '', vkQueue: [], vkQueueIndex: -1, vkJsonpSeq: 0, vkRefreshPending: false, vkInitialized: false };
+const themeKeys = ['midnight', 'neon', 'emerald', 'sunset', 'arctic'];
+const themeColors = { midnight: '#0b0c12', neon: '#0d0915', emerald: '#08110f', sunset: '#120d0b', arctic: '#edf2fb' };
+let activeTheme = 'midnight';
+try { const storedTheme = localStorage.getItem('mex-web-theme'); if (themeKeys.includes(storedTheme)) activeTheme = storedTheme; } catch { /* optional */ }
+document.documentElement.dataset.theme = activeTheme;
+
+function applyTheme(theme) {
+  if (!themeKeys.includes(theme)) return;
+  activeTheme = theme;
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColors[theme]);
+  $$('.theme-option').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.themeChoice === theme)));
+  try { localStorage.setItem('mex-web-theme', theme); } catch { /* private browsing can disable storage */ }
+}
 
 try { state.favorites = new Set(JSON.parse(localStorage.getItem('mex-iphone-favorites') || '[]')); } catch { state.favorites = new Set(); }
 try { state.vkToken = localStorage.getItem('mex-iphone-vk-token') || ''; state.vkUserId = localStorage.getItem('mex-iphone-vk-user') || ''; } catch { /* private browsing can disable storage */ }
@@ -83,7 +97,7 @@ function updatePlayerButtons() {
     const active = card.dataset.id === activeSourceId();
     card.classList.toggle('playing', active && playing);
     const button = $('.station-play', card);
-    if (button) button.innerHTML = active && playing ? icons.pause : icons.play;
+    if (button) button.innerHTML = `<i class="fa-solid ${active && playing ? 'fa-pause' : 'fa-play'}" aria-hidden="true"></i>`;
   });
   updateTransportControls();
 }
@@ -93,9 +107,9 @@ function stationCard(station) {
   const isPlaying = active && !audio.paused;
   return `<article class="station-card${isPlaying ? ' playing' : ''}" data-id="${safeText(station.id)}">
     <div class="station-cover"><img src="${safeText(station.cover)}" alt="" loading="lazy" onerror="this.style.display='none'"><span class="station-badge">${safeText(station.badge || 'RADIO')}</span>
-      <button class="station-play" data-action="play" aria-label="Слушать ${safeText(station.title)}">${isPlaying ? icons.pause : icons.play}</button>
+      <button class="station-play" data-action="play" aria-label="Слушать ${safeText(station.title)}"><i class="fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'}" aria-hidden="true"></i></button>
     </div>
-    <button class="station-favorite${state.favorites.has(station.id) ? ' active' : ''}" data-action="favorite" aria-label="${state.favorites.has(station.id) ? 'Убрать из' : 'Добавить в'} избранное">${state.favorites.has(station.id) ? '♥' : '♡'}</button>
+    <button class="station-favorite${state.favorites.has(station.id) ? ' active' : ''}" data-action="favorite" aria-label="${state.favorites.has(station.id) ? 'Убрать из' : 'Добавить в'} избранное"><i class="${state.favorites.has(station.id) ? 'fa-solid' : 'fa-regular'} fa-heart" aria-hidden="true"></i></button>
     <div class="station-meta"><span class="station-title">${safeText(station.title)}</span><span class="station-subtitle">${safeText(station.subtitle)}</span>${station.id === 'tvoefm' && state.tvoeFmTrack ? `<span class="station-now-playing">♫ ${safeText(state.tvoeFmTrack.artist ? `${state.tvoeFmTrack.artist} — ` : '')}${safeText(state.tvoeFmTrack.title)}</span>` : ''}</div>
   </article>`;
 }
@@ -304,8 +318,8 @@ function renderVkTracks(tracks, append = false) {
       <img class="vk-track-cover" src="${safeText(cover)}" alt="" loading="lazy" onerror="this.src='./icon-180.png'">
       <span class="vk-track-info"><strong>${safeText(track.title)}</strong><small>${safeText(track.artist)}</small></span>
       <span class="vk-track-duration">${formatDuration(track.duration)}</span>
-      <button class="vk-track-play" data-action="vk-play" aria-label="Слушать ${safeText(track.title)}">${isPlaying ? 'Ⅱ' : '▶'}</button>
-      ${isMine ? '' : `<button class="vk-track-add" data-action="vk-add" aria-label="Добавить в мою музыку" title="Добавить в мою музыку">＋</button>`}
+      <button class="vk-track-play" data-action="vk-play" aria-label="Слушать ${safeText(track.title)}"><i class="fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'}" aria-hidden="true"></i></button>
+      ${isMine ? '' : `<button class="vk-track-add" data-action="vk-add" aria-label="Добавить в мою музыку" title="Добавить в мою музыку"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>`}
     </article>`;
   }).join('');
   list.insertAdjacentHTML('beforeend', html);
@@ -593,7 +607,34 @@ $('#volumeSlider').addEventListener('input', event => setPlayerVolume(Number(eve
 $('#volumeDown').addEventListener('click', () => setPlayerVolume(state.volume - 0.1));
 $('#volumeUp').addEventListener('click', () => setPlayerVolume(state.volume + 0.1));
 $('#volumePopover').addEventListener('click', event => event.stopPropagation());
-document.addEventListener('click', () => showVolumePanel(false));
+const themeMenu = $('#themeMenu');
+applyTheme(activeTheme);
+$('#themeToggle').addEventListener('click', event => {
+  event.stopPropagation();
+  const isOpen = themeMenu.classList.toggle('hidden') === false;
+  $('#themeToggle').setAttribute('aria-expanded', String(isOpen));
+  showVolumePanel(false);
+});
+themeMenu.addEventListener('click', event => event.stopPropagation());
+themeMenu.addEventListener('click', event => {
+  const option = event.target.closest('[data-theme-choice]');
+  if (!option) return;
+  applyTheme(option.dataset.themeChoice);
+  themeMenu.classList.add('hidden');
+  $('#themeToggle').setAttribute('aria-expanded', 'false');
+});
+document.addEventListener('click', () => {
+  showVolumePanel(false);
+  themeMenu.classList.add('hidden');
+  $('#themeToggle').setAttribute('aria-expanded', 'false');
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !themeMenu.classList.contains('hidden')) {
+    themeMenu.classList.add('hidden');
+    $('#themeToggle').setAttribute('aria-expanded', 'false');
+    $('#themeToggle').focus();
+  }
+});
 $('#vkConnectButton').addEventListener('click', connectVk);
 $('#vkTokenInput').addEventListener('keydown', event => { if (event.key === 'Enter') connectVk(); });
 $('#vkDisconnectButton').addEventListener('click', () => {
@@ -669,7 +710,7 @@ $('#dismissInstall').addEventListener('click', () => $('#installCard').classList
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   state.installPrompt = event;
-  $('#installButton').innerHTML = '<span class="share-glyph">↓</span> Установить приложение';
+  $('#installButton').innerHTML = '<i class="fa-solid fa-download" aria-hidden="true"></i> Установить приложение';
   $('#installNote').textContent = 'Нажмите кнопку — Android установит Mex Player как приложение.';
 });
 window.addEventListener('appinstalled', () => {
@@ -682,10 +723,10 @@ async function boot() {
   const isInstalled = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   if (isInstalled) $('#installCard').classList.add('collapsed');
   else if (/Android/i.test(navigator.userAgent)) {
-    $('#installButton').innerHTML = '<span class="share-glyph">↓</span> Установить приложение';
+    $('#installButton').innerHTML = '<i class="fa-solid fa-download" aria-hidden="true"></i> Установить приложение';
     $('#installNote').textContent = 'Откройте меню браузера ⋮ и выберите «Установить приложение» или «Добавить на главный экран».';
   } else if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-    $('#installButton').innerHTML = '<span class="share-glyph">↑</span> Добавить на экран «Домой»';
+    $('#installButton').innerHTML = '<i class="fa-solid fa-share-nodes" aria-hidden="true"></i> Добавить на экран «Домой»';
     $('#installNote').textContent = 'Откройте эту страницу в Safari → «Поделиться» → «На экран Домой».';
   }
   try {

@@ -12,6 +12,8 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" crossorigin="anonymous">
   <link rel="stylesheet" href="./style.css">
   <title>Mex Player — музыка рядом</title>
 </head>
@@ -22,9 +24,26 @@
         <img src="./icon-180.png" alt="" width="42" height="42">
         <span><b>Mex Player</b><small>музыка рядом</small></span>
       </a>
-      <button class="icon-button" id="installHelp" aria-label="Установить приложение" title="Установить приложение">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5h14v-5"/></svg>
-      </button>
+      <div class="topbar-actions">
+        <div class="theme-picker">
+          <button class="icon-button" id="themeToggle" aria-label="Выбрать тему оформления" title="Тема оформления" aria-expanded="false" aria-controls="themeMenu">
+            <i class="fa-solid fa-palette" aria-hidden="true"></i>
+          </button>
+          <div class="theme-menu hidden" id="themeMenu" aria-label="Темы оформления">
+            <div class="theme-menu-heading"><span><i class="fa-solid fa-swatchbook" aria-hidden="true"></i> Оформление</span><small>Выберите тему</small></div>
+            <div class="theme-options" role="group" aria-label="Цветовая тема">
+              <button class="theme-option" data-theme-choice="midnight" aria-pressed="false"><span class="theme-swatches midnight-swatches"><i></i><i></i><i></i></span><span><b>Mex Midnight</b><small>Ночная синяя</small></span><i class="fa-solid fa-check theme-check" aria-hidden="true"></i></button>
+              <button class="theme-option" data-theme-choice="neon" aria-pressed="false"><span class="theme-swatches neon-swatches"><i></i><i></i><i></i></span><span><b>Cyberpunk Neon</b><small>Неон и графит</small></span><i class="fa-solid fa-check theme-check" aria-hidden="true"></i></button>
+              <button class="theme-option" data-theme-choice="emerald" aria-pressed="false"><span class="theme-swatches emerald-swatches"><i></i><i></i><i></i></span><span><b>Emerald Studio</b><small>Изумрудный акцент</small></span><i class="fa-solid fa-check theme-check" aria-hidden="true"></i></button>
+              <button class="theme-option" data-theme-choice="sunset" aria-pressed="false"><span class="theme-swatches sunset-swatches"><i></i><i></i><i></i></span><span><b>Sunset Amber</b><small>Тёплый янтарь</small></span><i class="fa-solid fa-check theme-check" aria-hidden="true"></i></button>
+              <button class="theme-option" data-theme-choice="arctic" aria-pressed="false"><span class="theme-swatches arctic-swatches"><i></i><i></i><i></i></span><span><b>Arctic Light</b><small>Светлая тема</small></span><i class="fa-solid fa-check theme-check" aria-hidden="true"></i></button>
+            </div>
+          </div>
+        </div>
+        <button class="icon-button" id="installHelp" aria-label="Установить приложение" title="Установить приложение">
+          <i class="fa-solid fa-download" aria-hidden="true"></i>
+        </button>
+      </div>
     </header>
 
     <section class="install-card" id="installCard">
@@ -32,14 +51,14 @@
       <span class="eyebrow">ВАШ МУЗЫКАЛЬНЫЙ ПЛЕЕР</span>
       <h1>Музыка<br>в твоём ритме</h1>
       <p>VK Музыка, 61 радиостанция и избранное — на iPhone и Android.</p>
-      <button class="install-button" id="installButton"><span class="share-glyph">↓</span> Установить приложение</button>
+      <button class="install-button" id="installButton"><i class="fa-solid fa-download" aria-hidden="true"></i> Установить приложение</button>
       <small class="install-note" id="installNote">Откройте меню браузера и выберите «Установить приложение» или «Добавить на главный экран».</small>
     </section>
 
     <nav class="tabs" aria-label="Разделы">
-      <button class="tab active" data-view="radio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9a10 10 0 0 0 0 6m4-9a6 6 0 0 0 0 12m4-14a2 2 0 0 0 0 16m0-8h7"/></svg> Радио</button>
-      <button class="tab" data-view="favorites"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 8.7c0 5.2-8.8 10-8.8 10s-8.8-4.8-8.8-10a4.7 4.7 0 0 1 8.8-2.2 4.7 4.7 0 0 1 8.8 2.2Z"/></svg> Избранное</button>
-      <button class="tab" data-view="vk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v10H4zM7 10h10m-9 4h5"/></svg> VK Музыка</button>
+      <button class="tab active" data-view="radio"><i class="fa-solid fa-tower-broadcast" aria-hidden="true"></i> Радио</button>
+      <button class="tab" data-view="favorites"><i class="fa-solid fa-heart" aria-hidden="true"></i> Избранное</button>
+      <button class="tab" data-view="vk"><i class="fa-solid fa-music" aria-hidden="true"></i> VK Музыка</button>
     </nav>
 
     <section class="view active" id="radioView">
@@ -48,7 +67,7 @@
         <span class="station-count" id="stationCount">61 станция</span>
       </div>
       <label class="search-box">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4 4"/></svg>
+        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
         <input id="stationSearch" type="search" placeholder="Найти радиостанцию" autocomplete="off">
       </label>
       <div class="filters" id="filters" aria-label="Жанры">
@@ -77,7 +96,7 @@
         <div><span class="eyebrow">ВАША КОЛЛЕКЦИЯ</span><h2>VK Музыка</h2></div>
       </div>
       <div class="vk-auth-card" id="vkAuthCard">
-        <div class="vk-lock">VK</div>
+        <div class="vk-lock"><i class="fa-brands fa-vk" aria-hidden="true"></i></div>
         <h3>Подключите VK</h3>
         <p>Откройте страницу авторизации, войдите в VK, скопируйте адрес после возврата и вставьте его сюда. Нужен доступ к аудиозаписям.</p>
         <a class="install-button vk-login" id="vkLoginLink" href="https://oauth.vk.com/authorize?client_id=6463690&amp;scope=1073737727&amp;redirect_uri=https%3A%2F%2Foauth.vk.com%2Fblank.html&amp;display=mobile&amp;response_type=token" target="_blank" rel="noopener noreferrer"><span>↗</span> Войти в VK</a>
@@ -88,7 +107,7 @@
       </div>
 
       <div class="vk-library hidden" id="vkLibrary">
-        <div class="vk-profile-row"><span class="vk-user-mark">VK</span><span class="vk-profile-info"><strong id="vkProfileName">VK подключён</strong><small>Ваш аккаунт</small></span><button class="vk-disconnect" id="vkDisconnectButton">Отключить</button></div>
+        <div class="vk-profile-row"><span class="vk-user-mark"><i class="fa-brands fa-vk" aria-hidden="true"></i></span><span class="vk-profile-info"><strong id="vkProfileName">VK подключён</strong><small>Ваш аккаунт</small></span><button class="vk-disconnect" id="vkDisconnectButton">Отключить</button></div>
         <div class="vk-subtabs" id="vkSubtabs">
           <button class="vk-subtab active" data-vk-mode="mine">Моя музыка</button>
           <button class="vk-subtab" data-vk-mode="search">Поиск</button>
