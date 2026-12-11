@@ -16,6 +16,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 
 [⬇️ Скачать для Windows (EXE)](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/VKPlayer.exe) &nbsp;•&nbsp;
 [📱 Скачать APK для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v1.9.17.apk) &nbsp;•&nbsp;
+[🧹 Скачать очистку кэша Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Cache-Cleaner-v1.0.0.apk) &nbsp;•&nbsp;
 [🍎 Открыть веб-приложение для iPhone](https://mextrim.github.io/Mex-Player-VK/) &nbsp;•&nbsp;
 [📦 Все релизы](https://github.com/Mextrim/Mex-Player-VK/releases)
 
@@ -97,6 +98,12 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 ---
 
 ## 📱 Android + Android Auto
+
+### Отдельная очистка кэша Android
+
+[Скачать Mex Cache Cleaner для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Cache-Cleaner-v1.0.0.apk). Утилита передаёт очистку системным настройкам Android: на Android 11 и новее нужно разрешить специальный доступ и подтвердить действие. На старых версиях она открывает настройки хранилища. Очистить кэш только Mex Player можно через отдельную кнопку в приложении.
+
+Утилита не удаляет личные файлы, музыку, фотографии или данные приложений.
 
 - **APK `MexPlayer-Android-v1.9.17.apk`** для Android 5.0 и новее (API 21+); исправлено применение тем оформления в Windows и Android.
 - **Офлайн-кэш VK Музыки** — сохраняйте отдельные треки или всю медиатеку в локальный кэш и слушайте музыку без интернета с плавной перемоткой.
