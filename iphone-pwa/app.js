@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const audio = $('#audioPlayer');
-const state = { stations: [], genre: 'all', query: '', favorites: new Set(), currentId: null, currentType: null, toastTimer: 0, volume: 1, tvoeFmTrack: null, installPrompt: null, vkToken: '', vkUserId: '', vkMode: 'mine', vkTracks: [], vkOffset: 0, vkTotal: 0, vkPlaylists: [], vkQueue: [], vkQueueIndex: -1, vkJsonpSeq: 0, vkRefreshPending: false, vkInitialized: false };
+const state = { stations: [], genre: 'all', query: '', favorites: new Set(), currentId: null, currentType: null, toastTimer: 0, volume: 1, tvoeFmTrack: null, installPrompt: null, vkToken: '', vkUserId: '', vkMode: 'mine', vkTracks: [], vkOffset: 0, vkTotal: 0, vkPlaylists: [], vkSelectedPlaylist: null, vkSearchQuery: '', vkQueue: [], vkQueueIndex: -1, vkJsonpSeq: 0, vkRefreshPending: false, vkInitialized: false };
 
 try { state.favorites = new Set(JSON.parse(localStorage.getItem('mex-iphone-favorites') || '[]')); } catch { state.favorites = new Set(); }
 try { state.vkToken = localStorage.getItem('mex-iphone-vk-token') || ''; state.vkUserId = localStorage.getItem('mex-iphone-vk-user') || ''; } catch { /* private browsing can disable storage */ }
@@ -344,6 +344,45 @@ async function loadVkMine(append = false) {
   }
 }
 
+async function loadVkMore() {
+  if ($('#vkMoreButton').disabled || state.vkOffset >= state.vkTotal) return;
+  const button = $('#vkMoreButton');
+  button.disabled = true;
+  button.textContent = 'Загружаем…';
+  const offset = state.vkOffset;
+  try {
+    let response;
+    if (state.vkMode === 'playlist' && state.vkSelectedPlaylist) {
+      const playlist = state.vkSelectedPlaylist;
+      response = await vkApi('audio.get', { owner_id: playlist.owner_id, album_id: playlist.id, access_key: playlist.access_key, count: 100, offset });
+    } else if (state.vkMode === 'search' && state.vkSearchQuery) {
+      response = await vkApi('audio.search', { q: state.vkSearchQuery, auto_complete: 1, sort: 2, count: 100, offset });
+    } else if (state.vkMode === 'popular') {
+      response = await vkApi('audio.getPopular', { count: 100, offset, only_eng: 0 });
+    } else if (state.vkMode === 'mine') {
+      await loadVkMine(true);
+      return;
+    } else return;
+    const data = getVkItems(response);
+    const tracks = data.items.map(compactVkTrack).filter(track => track.id && track.src);
+    state.vkOffset = offset + data.items.length;
+    state.vkTotal = data.count || state.vkTotal;
+    const previousTracks = state.vkTracks;
+    state.vkTracks = [...previousTracks, ...tracks];
+    if (state.currentType === 'vk' && state.vkQueue === previousTracks) state.vkQueue = state.vkTracks;
+    renderVkTracks(tracks, true);
+    const label = state.vkMode === 'playlist' ? state.vkSelectedPlaylist?.title : state.vkMode === 'search' ? 'Результаты поиска' : 'Популярные треки';
+    $('#vkStatus').textContent = `${label ? `${label} · ` : ''}${state.vkTracks.length} из ${state.vkTotal || state.vkTracks.length} треков`;
+    button.classList.toggle('hidden', state.vkOffset >= state.vkTotal || data.items.length === 0);
+  } catch (error) {
+    $('#vkStatus').textContent = formatVkError(error);
+    button.classList.remove('hidden');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Показать ещё';
+  }
+}
+
 async function loadVkPlaylists() {
   const wrap = $('#vkPlaylists');
   wrap.classList.add('hidden');
@@ -362,6 +401,11 @@ async function loadVkPlaylists() {
 
 async function loadVkPlaylist(playlist, button) {
   $$('.vk-playlist').forEach(item => item.classList.toggle('active', item === button));
+  state.vkMode = 'playlist';
+  state.vkSelectedPlaylist = playlist;
+  state.vkTracks = [];
+  state.vkOffset = 0;
+  state.vkTotal = playlist.count;
   $('#vkStatus').textContent = `Открываем «${playlist.title}»…`;
   $('#vkMoreButton').classList.add('hidden');
   try {
@@ -371,37 +415,44 @@ async function loadVkPlaylist(playlist, button) {
     state.vkOffset = data.items.length;
     state.vkTotal = data.count;
     renderVkTracks(state.vkTracks);
-    $('#vkStatus').textContent = `${playlist.title} · ${state.vkTracks.length} треков`;
-    $('#vkMoreButton').classList.toggle('hidden', state.vkOffset >= state.vkTotal);
+    $('#vkStatus').textContent = `${playlist.title} · ${state.vkTracks.length} из ${state.vkTotal || state.vkTracks.length} треков`;
+    $('#vkMoreButton').classList.toggle('hidden', state.vkOffset >= state.vkTotal || data.items.length === 0);
   } catch (error) { $('#vkStatus').textContent = formatVkError(error); }
 }
 
 async function loadVkPopular() {
+  state.vkMode = 'popular';
+  state.vkSelectedPlaylist = null;
   $('#vkStatus').textContent = 'Загружаем популярные треки VK…';
   $('#vkMoreButton').classList.add('hidden');
   try {
-    const response = await vkApi('audio.getPopular', { count: 100, only_eng: 0 });
+    const response = await vkApi('audio.getPopular', { count: 100, offset: 0, only_eng: 0 });
     const data = getVkItems(response);
     state.vkTracks = data.items.map(compactVkTrack).filter(track => track.id && track.src);
     state.vkOffset = state.vkTracks.length;
     state.vkTotal = data.count || state.vkTracks.length;
     renderVkTracks(state.vkTracks);
-    $('#vkStatus').textContent = `${state.vkTracks.length} популярных треков`;
+    $('#vkStatus').textContent = `${state.vkTracks.length} из ${state.vkTotal || state.vkTracks.length} популярных треков`;
+    $('#vkMoreButton').classList.toggle('hidden', state.vkOffset >= state.vkTotal);
   } catch (error) { $('#vkStatus').textContent = formatVkError(error); }
 }
 
 async function searchVk(query) {
   if (!query.trim()) return;
+  state.vkMode = 'search';
+  state.vkSelectedPlaylist = null;
+  state.vkSearchQuery = query.trim();
   $('#vkStatus').textContent = 'Ищем в VK…';
   $('#vkMoreButton').classList.add('hidden');
   try {
-    const response = await vkApi('audio.search', { q: query.trim(), auto_complete: 1, sort: 2, count: 50 });
+    const response = await vkApi('audio.search', { q: state.vkSearchQuery, auto_complete: 1, sort: 2, count: 100, offset: 0 });
     const data = getVkItems(response);
     state.vkTracks = data.items.map(compactVkTrack).filter(track => track.id && track.src);
-    state.vkOffset = state.vkTracks.length;
     state.vkTotal = data.count || state.vkTracks.length;
+    state.vkOffset = data.items.length;
     renderVkTracks(state.vkTracks);
-    $('#vkStatus').textContent = state.vkTracks.length ? `${state.vkTracks.length} результатов` : 'Ничего не найдено.';
+    $('#vkStatus').textContent = state.vkTracks.length ? `${state.vkTracks.length} из ${state.vkTotal} результатов` : 'Ничего не найдено.';
+    $('#vkMoreButton').classList.toggle('hidden', state.vkOffset >= state.vkTotal);
   } catch (error) { $('#vkStatus').textContent = formatVkError(error); }
 }
 
@@ -576,7 +627,7 @@ $('#vkTrackList').addEventListener('click', event => {
   else if (event.target.closest('[data-action="vk-add"]')) addVkTrack(track);
 });
 $('#vkMoreButton').addEventListener('click', () => {
-  if (state.vkMode === 'mine') loadVkMine(true);
+  loadVkMore();
 });
 
 audio.addEventListener('play', updatePlayerButtons);

@@ -64,7 +64,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
 .install-card.collapsed { display: none; }
 .tabs { position: sticky; z-index: 3; top: 0; display: flex; gap: 5px; padding: 5px; margin: 0 -2px 23px; border: 1px solid var(--line); border-radius: 17px; background: rgba(16, 18, 27, .88); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
 .tab { display: flex; flex: 1; min-height: 42px; align-items: center; justify-content: center; gap: 7px; padding: 0 7px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; white-space: nowrap; }
-.tab span { font-size: 15px; }
+.tab svg { width: 17px; height: 17px; flex: 0 0 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tab.active { border-color: rgba(95, 155, 255, .23); background: linear-gradient(115deg, rgba(47, 133, 255, .24), rgba(122, 84, 255, .17)); color: white; }
 .view { display: none; }
 .view.active { display: block; animation: appear .18s ease-out; }
@@ -152,6 +152,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
 .vk-playlists::-webkit-scrollbar { display: none; }
 .vk-playlist { flex: 0 0 auto; max-width: 170px; min-height: 33px; overflow: hidden; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: #151927; color: #b9c1d5; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .vk-playlist.active { border-color: rgba(49,226,208,.42); color: #7de8da; }
+.vk-playlist:active, .vk-subtab:active, .vk-more:active { transform: translateY(1px); }
 .vk-status { min-height: 4px; color: var(--muted); font-size: 10px; line-height: 1.45; }
 .vk-status:not(:empty) { padding: 8px 0; }
 .vk-track-list { display: grid; gap: 6px; }
@@ -166,6 +167,33 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
 .vk-track-play, .vk-track-add { display: grid; flex: 0 0 34px; height: 34px; place-items: center; border: 1px solid rgba(96,147,255,.18); border-radius: 50%; background: rgba(75,130,255,.15); color: #d3e2ff; font-size: 12px; }
 .vk-track-add { border-radius: 11px; background: transparent; color: #9ca6bc; font-size: 17px; }
 .vk-more { width: 100%; min-height: 39px; margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.035); color: #b4bfd6; font-size: 10px; font-weight: 700; }
+.vk-more:disabled { opacity: .65; }
+@media (min-width: 900px) {
+  body { padding-bottom: 125px; }
+  .app-shell { width: min(100%, 1180px); padding: 0 30px 42px; }
+  .topbar { height: 78px; }
+  .install-card { min-height: 235px; padding: 34px 38px; }
+  .install-card h1 { max-width: 510px; font-size: 42px; }
+  .install-card p { max-width: 520px; font-size: 14px; }
+  .install-card::after { right: 46px; top: 17px; font-size: 185px; }
+  .tabs { margin-inline: 0; }
+  .tab { min-height: 48px; font-size: 12px; }
+  .station-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+  .station-card { padding: 10px; }
+  .station-cover { aspect-ratio: 1; }
+  .station-title { font-size: 12px; }
+  .station-subtitle { font-size: 10px; }
+  .vk-auth-card, .vk-library { padding: 22px; border-radius: 23px; }
+  .vk-track-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .vk-playlists { margin-inline: -22px; padding-inline: 22px; }
+  .vk-subtabs { margin-inline: -22px; padding-inline: 22px; }
+  .player { right: 24px; bottom: 18px; left: 24px; width: min(calc(100% - 48px), 1120px); min-height: 82px; padding: 12px 16px; }
+  .player-art { width: 54px; height: 54px; flex-basis: 54px; }
+  .player-info strong { font-size: 13px; }
+  .player-info > span:last-child { font-size: 10px; }
+  .live-label { font-size: 8px; }
+  .play-button { width: 50px; height: 50px; flex-basis: 50px; }
+}
 @media (min-width: 560px) {
   .app-shell { padding-inline: 24px; }
   .filters { margin-inline: -24px; padding-inline: 24px; }
@@ -180,6 +208,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
   .tab { gap: 4px; font-size: 10px; }
   .tabs { gap: 2px; padding: 4px; }
   .tab { padding-inline: 3px; font-size: 9px; }
+  .tab svg { width: 15px; height: 15px; flex-basis: 15px; }
   .player { gap: 6px; padding-inline: 8px; }
   .player-art { flex-basis: 41px; width: 41px; height: 41px; }
   .player-controls { gap: 0; }
