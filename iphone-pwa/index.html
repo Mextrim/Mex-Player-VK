@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Mex Player">
-  <meta name="description" content="Радио, локальная музыка и избранное — Mex Player для iPhone.">
+  <meta name="description" content="VK Музыка, радио и избранное — Mex Player для iPhone.">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
@@ -30,14 +30,13 @@
       <button class="dismiss" id="dismissInstall" aria-label="Скрыть">×</button>
       <span class="eyebrow">ВАШ ПЛЕЕР НА IPHONE</span>
       <h1>Музыка<br>в твоём ритме</h1>
-      <p>VK Музыка, 61 радиостанция и аудио из приложения «Файлы».</p>
+      <p>VK Музыка, 61 радиостанция и избранное в удобном плеере для iPhone.</p>
       <button class="install-button" id="installButton"><span class="share-glyph">↑</span> Добавить на экран «Домой»</button>
       <small class="install-note">Откройте эту страницу в Safari → «Поделиться» → «На экран Домой».</small>
     </section>
 
     <nav class="tabs" aria-label="Разделы">
       <button class="tab active" data-view="radio"><span>◉</span> Радио</button>
-      <button class="tab" data-view="files"><span>♫</span> Мои файлы</button>
       <button class="tab" data-view="favorites"><span>♡</span> Избранное</button>
       <button class="tab" data-view="vk"><span>VK</span> Музыка</button>
     </nav>
@@ -62,23 +61,6 @@
       </div>
       <div class="station-grid" id="stationGrid" aria-live="polite"></div>
       <div class="empty-state hidden" id="emptyRadio">Ничего не найдено. Попробуйте другое название или жанр.</div>
-    </section>
-
-    <section class="view" id="filesView">
-      <div class="section-heading">
-        <div><span class="eyebrow">ВАША КОЛЛЕКЦИЯ</span><h2>Мои файлы</h2></div>
-      </div>
-      <div class="files-card">
-        <div class="files-icon">♫</div>
-        <h3>Музыка с iPhone</h3>
-        <p>Выберите аудиофайлы из приложения «Файлы». Они останутся на устройстве.</p>
-        <label class="install-button file-pick">
-          <span>＋</span> Выбрать аудио
-          <input id="audioFiles" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg" multiple>
-        </label>
-      </div>
-      <div class="local-list" id="localList"></div>
-      <div class="empty-state" id="emptyFiles">Добавленные файлы появятся здесь. После закрытия вкладки их может понадобиться выбрать снова.</div>
     </section>
 
     <section class="view" id="favoritesView">
@@ -122,7 +104,7 @@
       </div>
     </section>
 
-  <footer class="footer-note">Радио и VK требуют интернет. Токен VK используется только на этом устройстве.</footer>
+  <footer class="footer-note">Радио и VK требуют интернет. Токен VK хранится только на этом устройстве.</footer>
   </main>
 
   <aside class="player" id="player" aria-label="Плеер">

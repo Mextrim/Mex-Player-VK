@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Mex Player — радио и музыка",
   "short_name": "Mex Player",
-  "description": "VK Музыка, радиостанции, избранное и локальная музыка на iPhone.",
+  "description": "VK Музыка, радиостанции и избранное на iPhone.",
   "lang": "ru",
   "start_url": "./",
   "scope": "./",
