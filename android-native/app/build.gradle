@@ -57,9 +57,9 @@ android {
 
     sourceSets {
         main {
-            java.srcDirs = ['src/main/java', stagedAndroidSources]
+            java.srcDirs = ['src/main/java', "$buildDir/generated/mexplayerJava"]
             res.srcDirs = ['src/main/res', '../../android/res']
-            assets.srcDir(stagedWebAssets)
+            assets.srcDirs = ["$buildDir/generated/mexplayerAssets"]
         }
     }
 
