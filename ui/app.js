@@ -4235,16 +4235,17 @@ function downloadAllVkMusic(button) {
   return downloadTrackCollection(myMusicTracks, 'всей музыки', button);
 }
 
-function downloadActiveVkAlbum(button) {
-  if (!activeVkPlaylist || !activeVkPlaylist.is_album) {
-    showToast('Сначала откройте альбом VK', 'fa-solid fa-compact-disc');
+function downloadActiveVkPlaylist(button) {
+  if (!activeVkPlaylist) {
+    showToast('Сначала откройте плейлист или альбом VK', 'fa-solid fa-compact-disc');
     return Promise.resolve();
   }
   if (!activeVkPlaylistTracks.length) {
-    showToast('Список альбома ещё не загружен', 'fa-solid fa-clock');
+    showToast('Список треков ещё не загружен', 'fa-solid fa-clock');
     return Promise.resolve();
   }
-  return downloadTrackCollection(activeVkPlaylistTracks, `альбома «${activeVkPlaylist.title || 'VK'}»`, button);
+  const kind = activeVkPlaylist.is_album ? 'альбома' : 'плейлиста';
+  return downloadTrackCollection(activeVkPlaylistTracks, `${kind} «${activeVkPlaylist.title || 'VK'}»`, button);
 }
 
 // Local Music Scan via local HTTP / IPC
@@ -4504,17 +4505,18 @@ function updateVkPlaylistsNavState() {
 function syncVkAlbumDownloadButton(loading = false) {
   const btn = document.getElementById('btnDownloadVkAlbum');
   if (!btn) return;
-  const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
-  if (isAndroid || !activeVkPlaylist || !activeVkPlaylist.is_album) {
+  if (!activeVkPlaylist) {
     btn.style.display = 'none';
     btn.disabled = false;
     return;
   }
   btn.style.display = 'inline-flex';
   btn.disabled = loading || activeVkPlaylistTracks.length === 0;
+  const label = activeVkPlaylist.is_album ? 'Скачать альбом' : 'Скачать плейлист';
+  btn.title = `Скачать все доступные треки ${activeVkPlaylist.is_album ? 'альбома' : 'плейлиста'}`;
   btn.innerHTML = loading
     ? '<i class="fa-solid fa-spinner fa-spin"></i> Загружаем…'
-    : '<i class="fa-solid fa-download"></i> Скачать альбом';
+    : `<i class="fa-solid fa-download"></i> ${label}`;
 }
 
 function bindVkPlaylistsScroll() {
