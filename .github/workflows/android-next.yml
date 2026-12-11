@@ -34,9 +34,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install Android 17 SDK
-        run: sdkmanager 'platforms;android-37' 'build-tools;37.0.0'
+        run: sdkmanager 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0'
 
       - name: Prepare local release signing
         env:
