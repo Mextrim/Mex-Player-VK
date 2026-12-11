@@ -1,9 +1,10 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const audio = $('#audioPlayer');
-const state = { stations: [], genre: 'all', query: '', favorites: new Set(), currentId: null, localFiles: [], localIndex: -1, toastTimer: 0 };
+const state = { stations: [], genre: 'all', query: '', favorites: new Set(), currentId: null, currentType: null, localFiles: [], localIndex: -1, toastTimer: 0, vkToken: '', vkUserId: '', vkMode: 'mine', vkTracks: [], vkOffset: 0, vkTotal: 0, vkPlaylists: [], vkQueue: [], vkQueueIndex: -1, vkJsonpSeq: 0, vkRefreshPending: false, vkInitialized: false };
 
 try { state.favorites = new Set(JSON.parse(localStorage.getItem('mex-iphone-favorites') || '[]')); } catch { state.favorites = new Set(); }
+try { state.vkToken = localStorage.getItem('mex-iphone-vk-token') || ''; state.vkUserId = localStorage.getItem('mex-iphone-vk-user') || ''; } catch { /* private browsing can disable storage */ }
 
 const icons = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>',
@@ -13,7 +14,7 @@ const icons = {
 function safeText(value) {
   const span = document.createElement('span');
   span.textContent = String(value ?? '');
-  return span.innerHTML;
+  return span.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function toast(message) {
@@ -28,7 +29,8 @@ function activeSourceId() { return state.currentId; }
 
 function updatePlayerButtons() {
   const playing = !audio.paused && !audio.ended;
-  $('#playIcon').outerHTML = `${icons[playing ? 'pause' : 'play']}`.replace('<svg', '<svg id="playIcon"');
+  const oldIcon = $('#playIcon');
+  if (oldIcon) oldIcon.outerHTML = `${icons[playing ? 'pause' : 'play']}`.replace('<svg', '<svg id="playIcon"');
   $('#playButton').setAttribute('aria-label', playing ? 'Пауза' : 'Воспроизвести');
   $$('.station-card').forEach(card => {
     const active = card.dataset.id === activeSourceId();
@@ -76,6 +78,7 @@ function setView(view) {
   if (view === 'favorites') { state.genre = 'fav'; renderStations(); }
   else if (state.genre === 'fav') { state.genre = 'all'; setGenreButton('all'); renderStations(); }
   if (view === 'files') renderLocalFiles();
+  if (view === 'vk' && state.vkToken && !state.vkInitialized) setVkConnected(true);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -86,6 +89,7 @@ function setGenreButton(genre) {
 async function playStation(station) {
   if (state.currentId === station.id && !audio.paused) { audio.pause(); return; }
   state.currentId = station.id;
+  state.currentType = 'radio';
   state.localIndex = -1;
   audio.src = station.src;
   $('#playerArt').src = station.cover;
@@ -106,8 +110,8 @@ function setMediaSession(title, artist, artwork) {
     navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: 'Mex Player', artwork: [{ src: artwork, sizes: '512x512' }] });
     navigator.mediaSession.setActionHandler('play', () => audio.play().catch(() => {}));
     navigator.mediaSession.setActionHandler('pause', () => audio.pause());
-    navigator.mediaSession.setActionHandler('nexttrack', playNextLocal);
-    navigator.mediaSession.setActionHandler('previoustrack', playPreviousLocal);
+    navigator.mediaSession.setActionHandler('nexttrack', playNextTrack);
+    navigator.mediaSession.setActionHandler('previoustrack', playPreviousTrack);
   } catch { /* Older Safari versions expose only part of Media Session. */ }
 }
 
@@ -130,6 +134,7 @@ function playLocal(index) {
   if (!file) return;
   if (state.localIndex === index && !audio.paused) { audio.pause(); return; }
   state.currentId = null;
+  state.currentType = 'local';
   state.localIndex = index;
   audio.src = URL.createObjectURL(file);
   $('#playerArt').src = './icon-180.png';
@@ -149,6 +154,327 @@ function playNextLocal() {
 function playPreviousLocal() {
   if (!state.localFiles.length) return;
   playLocal((state.localIndex - 1 + state.localFiles.length) % state.localFiles.length);
+}
+
+const VK_API_VERSION = '5.199';
+const VK_API_BASE = 'https://api.vk.com/method/';
+const VK_AUTH_URL = 'https://oauth.vk.com/authorize?client_id=6463690&scope=1073737727&redirect_uri=https%3A%2F%2Foauth.vk.com%2Fblank.html&display=mobile&response_type=token';
+
+function vkApi(method, params = {}, token = state.vkToken) {
+  if (!token) return Promise.reject(new Error('VK_TOKEN_REQUIRED'));
+  if (!/^[a-zA-Z][a-zA-Z0-9.]*$/.test(method)) return Promise.reject(new Error('VK_BAD_METHOD'));
+  const callback = `__mexVkJsonp${++state.vkJsonpSeq}_${Date.now()}`;
+  const script = document.createElement('script');
+  const query = new URLSearchParams({ v: VK_API_VERSION, access_token: token, callback });
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
+  });
+  script.async = true;
+  script.referrerPolicy = 'no-referrer';
+  script.src = `${VK_API_BASE}${method}?${query.toString()}`;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      settled = true;
+      clearTimeout(timer);
+      delete window[callback];
+      script.remove();
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      cleanup();
+      reject(new Error('VK_TIMEOUT'));
+    }, 20000);
+    window[callback] = payload => {
+      if (settled) return;
+      cleanup();
+      if (payload?.error) {
+        const error = new Error(payload.error.error_msg || 'VK_API_ERROR');
+        error.code = Number(payload.error.error_code || 0);
+        reject(error);
+      } else {
+        resolve(payload?.response);
+      }
+    };
+    script.onerror = () => {
+      if (settled) return;
+      cleanup();
+      reject(new Error('VK_NETWORK'));
+    };
+    document.head.appendChild(script);
+  });
+}
+
+function formatVkError(error) {
+  if (error?.code === 5 || error?.code === 15) return 'VK отклонил токен или не выданы права на аудиозаписи. Подключите аккаунт снова.';
+  if (error?.code === 6 || error?.code === 9) return 'VK просит подождать перед следующим запросом. Попробуйте через несколько секунд.';
+  if (error?.message === 'VK_TIMEOUT' || error?.message === 'VK_NETWORK') return 'VK не ответил. Проверьте интернет и повторите.';
+  return `Ошибка VK: ${error?.message || 'не удалось выполнить запрос'}`;
+}
+
+function parseVkToken(rawValue) {
+  const raw = String(rawValue || '').trim();
+  if (!raw) return null;
+  const fragment = raw.includes('#') ? raw.slice(raw.indexOf('#') + 1) : raw;
+  const query = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1).split('#')[0] : '';
+  const params = new URLSearchParams(fragment.includes('access_token=') ? fragment : query);
+  const token = params.get('access_token') || raw;
+  if (!token || /[\s<>"']/.test(token) || token.length < 20) return null;
+  return { token, userId: params.get('user_id') || '' };
+}
+
+function setVkConnected(connected) {
+  $('#vkAuthCard').classList.toggle('hidden', connected);
+  $('#vkLibrary').classList.toggle('hidden', !connected);
+  if (connected) {
+    $('#vkLoginLink').href = VK_AUTH_URL;
+    if (!state.vkInitialized) {
+      state.vkInitialized = true;
+      loadVkProfile().finally(() => setVkMode('mine'));
+    }
+  } else {
+    state.vkInitialized = false;
+    $('#vkProfileName').textContent = 'VK подключён';
+    $('#vkTrackList').replaceChildren();
+    $('#vkPlaylists').replaceChildren();
+  }
+}
+
+async function loadVkProfile() {
+  try {
+    const users = await vkApi('users.get');
+    const user = Array.isArray(users) ? users[0] : null;
+    if (user) {
+      state.vkUserId = String(user.id || state.vkUserId || '');
+      try { localStorage.setItem('mex-iphone-vk-user', state.vkUserId); } catch { /* optional */ }
+      $('#vkProfileName').textContent = [user.first_name, user.last_name].filter(Boolean).join(' ') || `VK ID ${state.vkUserId}`;
+    }
+  } catch (error) {
+    $('#vkStatus').textContent = formatVkError(error);
+  }
+}
+
+function compactVkTrack(item) {
+  const album = item.album || {};
+  const thumbs = album.thumbs || item.thumbs || [];
+  const thumb = album.thumb || thumbs[0] || {};
+  return {
+    id: String(item.id || ''), owner_id: String(item.owner_id || ''),
+    artist: String(item.artist || 'Неизвестный исполнитель'), title: String(item.title || 'Без названия'),
+    duration: Number(item.duration || 0), src: String(item.url || ''),
+    cover: String(thumb.photo_300 || thumb.photo_270 || thumb.photo_68 || item.cover || ''),
+    album: String(album.title || item.album_title || 'VK Музыка')
+  };
+}
+
+function renderVkTracks(tracks, append = false) {
+  const list = $('#vkTrackList');
+  if (!append) list.replaceChildren();
+  const base = append ? state.vkTracks.length - tracks.length : 0;
+  const html = tracks.map((track, offset) => {
+    const index = base + offset;
+    const key = `${track.owner_id}_${track.id}`;
+    const isPlaying = state.currentType === 'vk' && state.currentId === key && !audio.paused;
+    const isMine = String(track.owner_id) === String(state.vkUserId);
+    const cover = track.cover || './icon-180.png';
+    return `<article class="vk-track${isPlaying ? ' playing' : ''}" data-vk-index="${index}">
+      <img class="vk-track-cover" src="${safeText(cover)}" alt="" loading="lazy" onerror="this.src='./icon-180.png'">
+      <span class="vk-track-info"><strong>${safeText(track.title)}</strong><small>${safeText(track.artist)}</small></span>
+      <span class="vk-track-duration">${formatDuration(track.duration)}</span>
+      <button class="vk-track-play" data-action="vk-play" aria-label="Слушать ${safeText(track.title)}">${isPlaying ? 'Ⅱ' : '▶'}</button>
+      ${isMine ? '' : `<button class="vk-track-add" data-action="vk-add" aria-label="Добавить в мою музыку" title="Добавить в мою музыку">＋</button>`}
+    </article>`;
+  }).join('');
+  list.insertAdjacentHTML('beforeend', html);
+  updatePlayerButtons();
+}
+
+function formatDuration(value) {
+  const seconds = Math.max(0, Number(value) || 0);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function getVkItems(response) {
+  if (Array.isArray(response)) return { items: response, count: response.length };
+  return { items: Array.isArray(response?.items) ? response.items : [], count: Number(response?.count || 0) };
+}
+
+async function loadVkMine(append = false) {
+  const status = $('#vkStatus');
+  status.textContent = append ? 'Загружаем следующие треки…' : 'Загружаем вашу музыку…';
+  $('#vkMoreButton').classList.add('hidden');
+  try {
+    if (!state.vkUserId) await loadVkProfile();
+    if (!state.vkUserId) throw new Error('VK_USER_ID_MISSING');
+    const offset = append ? state.vkOffset : 0;
+    const response = await vkApi('audio.get', { owner_id: state.vkUserId, count: 100, offset, extended: 1 });
+    const data = getVkItems(response);
+    const tracks = data.items.map(compactVkTrack).filter(track => track.id && track.src);
+    state.vkTotal = data.count;
+    state.vkOffset = offset + data.items.length;
+    state.vkTracks = append ? [...state.vkTracks, ...tracks] : tracks;
+    renderVkTracks(tracks, append);
+    status.textContent = state.vkTracks.length ? `${state.vkTotal || state.vkTracks.length} треков в вашей музыке` : 'В вашей музыке пока нет доступных треков.';
+    $('#vkMoreButton').classList.toggle('hidden', state.vkOffset >= state.vkTotal || data.items.length === 0);
+  } catch (error) {
+    status.textContent = formatVkError(error);
+  }
+}
+
+async function loadVkPlaylists() {
+  const wrap = $('#vkPlaylists');
+  wrap.classList.add('hidden');
+  try {
+    const response = await vkApi('audio.getPlaylists', { owner_id: state.vkUserId, count: 50, extended: 1 });
+    const data = getVkItems(response);
+    state.vkPlaylists = data.items.map(item => ({
+      id: String(item.id || ''), owner_id: String(item.owner_id || state.vkUserId),
+      title: String(item.title || 'Плейлист'), access_key: String(item.access_key || ''), count: Number(item.count || 0)
+    })).filter(item => item.id);
+    if (!state.vkPlaylists.length) return;
+    wrap.innerHTML = state.vkPlaylists.map((playlist, index) => `<button class="vk-playlist" data-playlist-index="${index}">${safeText(playlist.title)} · ${playlist.count}</button>`).join('');
+    wrap.classList.remove('hidden');
+  } catch { /* Some tokens grant audio access without playlist access. */ }
+}
+
+async function loadVkPlaylist(playlist, button) {
+  $$('.vk-playlist').forEach(item => item.classList.toggle('active', item === button));
+  $('#vkStatus').textContent = `Открываем «${playlist.title}»…`;
+  $('#vkMoreButton').classList.add('hidden');
+  try {
+    const response = await vkApi('audio.get', { owner_id: playlist.owner_id, album_id: playlist.id, access_key: playlist.access_key, count: 100, offset: 0 });
+    const data = getVkItems(response);
+    state.vkTracks = data.items.map(compactVkTrack).filter(track => track.id && track.src);
+    state.vkOffset = data.items.length;
+    state.vkTotal = data.count;
+    renderVkTracks(state.vkTracks);
+    $('#vkStatus').textContent = `${playlist.title} · ${state.vkTracks.length} треков`;
+    $('#vkMoreButton').classList.toggle('hidden', state.vkOffset >= state.vkTotal);
+  } catch (error) { $('#vkStatus').textContent = formatVkError(error); }
+}
+
+async function loadVkPopular() {
+  $('#vkStatus').textContent = 'Загружаем популярные треки VK…';
+  $('#vkMoreButton').classList.add('hidden');
+  try {
+    const response = await vkApi('audio.getPopular', { count: 100, only_eng: 0 });
+    const data = getVkItems(response);
+    state.vkTracks = data.items.map(compactVkTrack).filter(track => track.id && track.src);
+    state.vkOffset = state.vkTracks.length;
+    state.vkTotal = data.count || state.vkTracks.length;
+    renderVkTracks(state.vkTracks);
+    $('#vkStatus').textContent = `${state.vkTracks.length} популярных треков`;
+  } catch (error) { $('#vkStatus').textContent = formatVkError(error); }
+}
+
+async function searchVk(query) {
+  if (!query.trim()) return;
+  $('#vkStatus').textContent = 'Ищем в VK…';
+  $('#vkMoreButton').classList.add('hidden');
+  try {
+    const response = await vkApi('audio.search', { q: query.trim(), auto_complete: 1, sort: 2, count: 50 });
+    const data = getVkItems(response);
+    state.vkTracks = data.items.map(compactVkTrack).filter(track => track.id && track.src);
+    state.vkOffset = state.vkTracks.length;
+    state.vkTotal = data.count || state.vkTracks.length;
+    renderVkTracks(state.vkTracks);
+    $('#vkStatus').textContent = state.vkTracks.length ? `${state.vkTracks.length} результатов` : 'Ничего не найдено.';
+  } catch (error) { $('#vkStatus').textContent = formatVkError(error); }
+}
+
+function setVkMode(mode) {
+  state.vkMode = mode;
+  $$('.vk-subtab').forEach(button => button.classList.toggle('active', button.dataset.vkMode === mode));
+  $('#vkSearchForm').classList.toggle('hidden', mode !== 'search');
+  $('#vkPlaylists').classList.add('hidden');
+  if (mode === 'mine') { loadVkMine(); loadVkPlaylists(); }
+  else if (mode === 'popular') loadVkPopular();
+  else { state.vkTracks = []; $('#vkTrackList').replaceChildren(); $('#vkStatus').textContent = 'Введите название трека или исполнителя.'; $('#vkSearchInput').focus({ preventScroll: true }); }
+}
+
+function playVkTrack(track, queue = state.vkTracks) {
+  if (!track?.src) { toast('VK не вернул ссылку воспроизведения для этого трека.'); return; }
+  const key = `${track.owner_id}_${track.id}`;
+  if (state.currentType === 'vk' && state.currentId === key && !audio.paused) { audio.pause(); return; }
+  state.currentId = key;
+  state.currentType = 'vk';
+  state.localIndex = -1;
+  state.vkQueue = queue;
+  state.vkQueueIndex = queue.findIndex(item => `${item.owner_id}_${item.id}` === key);
+  state.vkRefreshPending = false;
+  audio.src = track.src;
+  $('#playerArt').src = track.cover || './icon-180.png';
+  $('#playerTitle').textContent = track.title;
+  $('#playerSubtitle').textContent = track.artist;
+  $('#liveLabel').textContent = 'VK МУЗЫКА';
+  $('#playButton').disabled = false;
+  setMediaSession(track.title, track.artist, track.cover || './icon-512.png');
+  renderVkTracks(state.vkTracks);
+  audio.play().catch(() => toast('VK не открыл этот трек. Попробуйте обновить список или выбрать другой.'));
+}
+
+function playNextVkTrack(direction) {
+  if (!state.vkQueue.length) return;
+  state.vkQueueIndex = (state.vkQueueIndex + direction + state.vkQueue.length) % state.vkQueue.length;
+  playVkTrack(state.vkQueue[state.vkQueueIndex], state.vkQueue);
+}
+
+function playNextTrack() {
+  if (state.currentType === 'vk') playNextVkTrack(1);
+  else if (state.currentType === 'local') playNextLocal();
+}
+function playPreviousTrack() {
+  if (state.currentType === 'vk') playNextVkTrack(-1);
+  else if (state.currentType === 'local') playPreviousLocal();
+}
+
+async function refreshVkStream() {
+  if (state.currentType !== 'vk' || state.vkRefreshPending || !state.vkToken) return;
+  state.vkRefreshPending = true;
+  const key = state.currentId;
+  toast('Обновляю ссылку VK…');
+  try {
+    const response = await vkApi('audio.getById', { audios: key });
+    const item = Array.isArray(response) ? response[0] : null;
+    if (!item?.url || state.currentId !== key) throw new Error('VK_STREAM_REFRESH_FAILED');
+    const updated = compactVkTrack(item);
+    state.vkQueue = state.vkQueue.map(track => `${track.owner_id}_${track.id}` === key ? updated : track);
+    if (state.vkQueueIndex >= 0) state.vkQueue[state.vkQueueIndex] = updated;
+    audio.src = updated.src;
+    await audio.play();
+  } catch { toast('VK не обновил ссылку. Выберите трек ещё раз.'); }
+  finally { state.vkRefreshPending = false; }
+}
+
+async function connectVk() {
+  const parsed = parseVkToken($('#vkTokenInput').value);
+  if (!parsed) { toast('Вставьте access token или адрес возврата VK.'); return; }
+  const button = $('#vkConnectButton');
+  button.disabled = true;
+  button.textContent = 'Проверяем токен…';
+  try {
+    const users = await vkApi('users.get', {}, parsed.token);
+    const user = Array.isArray(users) ? users[0] : null;
+    if (!user?.id) throw new Error('VK_TOKEN_INVALID');
+    state.vkToken = parsed.token;
+    state.vkUserId = String(parsed.userId || user.id);
+    try {
+      localStorage.setItem('mex-iphone-vk-token', state.vkToken);
+      localStorage.setItem('mex-iphone-vk-user', state.vkUserId);
+    } catch { toast('VK подключён до закрытия страницы; Safari не разрешил сохранить токен.'); }
+    setVkConnected(true);
+    toast('VK подключён. Загружаю музыку…');
+  } catch (error) {
+    $('#vkStatus').textContent = formatVkError(error);
+    toast(error?.code === 5 ? 'Токен не подходит. Проверьте адрес возврата VK.' : 'Не удалось проверить токен VK.');
+  } finally { button.disabled = false; button.textContent = 'Подключить аккаунт'; }
+}
+
+async function addVkTrack(track) {
+  try {
+    await vkApi('audio.add', { audio_id: track.id, owner_id: track.owner_id });
+    toast(`Добавлено в «Моя музыка»: ${track.title}`);
+  } catch (error) { toast(formatVkError(error)); }
 }
 
 $('#stationGrid').addEventListener('click', event => {
@@ -196,13 +522,54 @@ $('#audioFiles').addEventListener('change', event => {
   if (incoming.length) toast(`Добавлено файлов: ${incoming.length}`);
   event.target.value = '';
 });
+$('#vkConnectButton').addEventListener('click', connectVk);
+$('#vkTokenInput').addEventListener('keydown', event => { if (event.key === 'Enter') connectVk(); });
+$('#vkDisconnectButton').addEventListener('click', () => {
+  if (state.currentType === 'vk') {
+    audio.pause(); audio.removeAttribute('src'); state.currentType = null; state.currentId = null;
+    $('#playerTitle').textContent = 'Выберите станцию'; $('#playerSubtitle').textContent = 'Mex Player';
+    $('#playerArt').src = './icon-180.png'; $('#liveLabel').textContent = 'ГОТОВ К ВОСПРОИЗВЕДЕНИЮ'; $('#playButton').disabled = true;
+  }
+  state.vkToken = ''; state.vkUserId = ''; state.vkTracks = []; state.vkPlaylists = []; state.vkQueue = []; state.vkOffset = 0;
+  try { localStorage.removeItem('mex-iphone-vk-token'); localStorage.removeItem('mex-iphone-vk-user'); } catch { /* optional */ }
+  setVkConnected(false);
+  toast('Аккаунт VK отключён на этом устройстве.');
+});
+$('#vkSubtabs').addEventListener('click', event => {
+  const button = event.target.closest('.vk-subtab');
+  if (button) setVkMode(button.dataset.vkMode);
+});
+$('#vkSearchForm').addEventListener('submit', event => {
+  event.preventDefault();
+  searchVk($('#vkSearchInput').value);
+});
+$('#vkPlaylists').addEventListener('click', event => {
+  const button = event.target.closest('[data-playlist-index]');
+  if (button) loadVkPlaylist(state.vkPlaylists[Number(button.dataset.playlistIndex)], button);
+});
+$('#vkTrackList').addEventListener('click', event => {
+  const row = event.target.closest('.vk-track');
+  const track = row ? state.vkTracks[Number(row.dataset.vkIndex)] : null;
+  if (!track) return;
+  if (event.target.closest('[data-action="vk-play"]')) playVkTrack(track);
+  else if (event.target.closest('[data-action="vk-add"]')) addVkTrack(track);
+});
+$('#vkMoreButton').addEventListener('click', () => {
+  if (state.vkMode === 'mine') loadVkMine(true);
+});
 
 audio.addEventListener('play', updatePlayerButtons);
 audio.addEventListener('pause', updatePlayerButtons);
 audio.addEventListener('ended', () => {
-  if (state.localIndex >= 0) playNextLocal(); else updatePlayerButtons();
+  if (state.currentType === 'vk') playNextVkTrack(1);
+  else if (state.localIndex >= 0) playNextLocal();
+  else updatePlayerButtons();
 });
-audio.addEventListener('error', () => { if (audio.src) toast('Не удалось подключиться к потоку. Попробуйте другую станцию.'); });
+audio.addEventListener('error', () => {
+  if (!audio.src) return;
+  if (state.currentType === 'vk') refreshVkStream();
+  else toast('Не удалось подключиться к потоку. Попробуйте другую станцию.');
+});
 
 function showInstallHelp() {
   $('#installCard').classList.remove('collapsed');

@@ -30,7 +30,7 @@
       <button class="dismiss" id="dismissInstall" aria-label="Скрыть">×</button>
       <span class="eyebrow">ВАШ ПЛЕЕР НА IPHONE</span>
       <h1>Музыка<br>в твоём ритме</h1>
-      <p>61 радиостанция, любимое и ваша музыка из приложения «Файлы».</p>
+      <p>VK Музыка, 61 радиостанция и аудио из приложения «Файлы».</p>
       <button class="install-button" id="installButton"><span class="share-glyph">↑</span> Добавить на экран «Домой»</button>
       <small class="install-note">Откройте эту страницу в Safari → «Поделиться» → «На экран Домой».</small>
     </section>
@@ -39,6 +39,7 @@
       <button class="tab active" data-view="radio"><span>◉</span> Радио</button>
       <button class="tab" data-view="files"><span>♫</span> Мои файлы</button>
       <button class="tab" data-view="favorites"><span>♡</span> Избранное</button>
+      <button class="tab" data-view="vk"><span>VK</span> Музыка</button>
     </nav>
 
     <section class="view active" id="radioView">
@@ -88,7 +89,40 @@
       <div class="empty-state" id="emptyFavorites">Нажмите на сердечко у станции — и она появится здесь.</div>
     </section>
 
-    <footer class="footer-note">Радиопоток воспроизводится через интернет. VK Музыка и MP3-загрузка пока доступны в версиях для Windows и Android.</footer>
+    <section class="view" id="vkView">
+      <div class="section-heading">
+        <div><span class="eyebrow">ВАША КОЛЛЕКЦИЯ</span><h2>VK Музыка</h2></div>
+      </div>
+      <div class="vk-auth-card" id="vkAuthCard">
+        <div class="vk-lock">VK</div>
+        <h3>Подключите VK</h3>
+        <p>Откройте страницу авторизации, войдите в VK, скопируйте адрес после возврата и вставьте его сюда. Нужен доступ к аудиозаписям.</p>
+        <a class="install-button vk-login" id="vkLoginLink" href="https://oauth.vk.com/authorize?client_id=6463690&amp;scope=1073737727&amp;redirect_uri=https%3A%2F%2Foauth.vk.com%2Fblank.html&amp;display=mobile&amp;response_type=token" target="_blank" rel="noopener noreferrer"><span>↗</span> Войти в VK</a>
+        <label class="vk-token-label" for="vkTokenInput">Ссылка возврата или access token</label>
+        <input class="vk-token-input" id="vkTokenInput" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Вставьте сюда, не в чат">
+        <button class="install-button vk-connect" id="vkConnectButton">Подключить аккаунт</button>
+        <small class="vk-privacy">Токен хранится только на этом устройстве в Safari и отправляется напрямую в VK API, не на сервер Mex Player. Никому не пересылайте его.</small>
+      </div>
+
+      <div class="vk-library hidden" id="vkLibrary">
+        <div class="vk-profile-row"><span class="vk-user-mark">VK</span><span class="vk-profile-info"><strong id="vkProfileName">VK подключён</strong><small>Ваш аккаунт</small></span><button class="vk-disconnect" id="vkDisconnectButton">Отключить</button></div>
+        <div class="vk-subtabs" id="vkSubtabs">
+          <button class="vk-subtab active" data-vk-mode="mine">Моя музыка</button>
+          <button class="vk-subtab" data-vk-mode="search">Поиск</button>
+          <button class="vk-subtab" data-vk-mode="popular">Популярное</button>
+        </div>
+        <form class="vk-search hidden" id="vkSearchForm">
+          <input id="vkSearchInput" type="search" placeholder="Трек или исполнитель" autocomplete="off">
+          <button type="submit" aria-label="Искать">⌕</button>
+        </form>
+        <div class="vk-playlists hidden" id="vkPlaylists"></div>
+        <div class="vk-status" id="vkStatus" aria-live="polite"></div>
+        <div class="vk-track-list" id="vkTrackList"></div>
+        <button class="vk-more hidden" id="vkMoreButton">Показать ещё</button>
+      </div>
+    </section>
+
+  <footer class="footer-note">Радио и VK требуют интернет. Токен VK используется только на этом устройстве.</footer>
   </main>
 
   <aside class="player" id="player" aria-label="Плеер">
