@@ -5421,16 +5421,6 @@ body.android-app .android-only-block {
   color: #ff4d6d;
 }
 
-.hero-actions .btn-radio-feature {
-  background: linear-gradient(110deg, #7a42dc 0%, #3087e8 54%, #12bfc3 100%);
-  border: 1px solid rgba(147, 220, 255, .25);
-  box-shadow: 0 8px 26px rgba(27, 180, 203, .22);
-}
-.hero-actions .btn-radio-feature:hover {
-  filter: brightness(1.09);
-  transform: translateY(-1px);
-}
-
 /* =========================================================
    MEX PLAYER REFRESH — a calmer, more cohesive PC + mobile UI
    ========================================================= */
