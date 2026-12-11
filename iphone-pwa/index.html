@@ -132,9 +132,29 @@
       <strong id="playerTitle">Выберите станцию</strong>
       <span id="playerSubtitle">Mex Player</span>
     </div>
-    <button class="play-button" id="playButton" aria-label="Воспроизвести" disabled>
-      <svg id="playIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>
-    </button>
+    <div class="player-controls">
+      <button class="skip-button" id="previousButton" aria-label="Предыдущий трек" title="Предыдущий трек" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 6 8 12l11 6z"/></svg>
+      </button>
+      <button class="play-button" id="playButton" aria-label="Воспроизвести" disabled>
+        <svg id="playIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>
+      </button>
+      <button class="skip-button" id="nextButton" aria-label="Следующий трек" title="Следующий трек" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 6l11 6-11 6z"/></svg>
+      </button>
+      <button class="volume-button" id="volumeButton" aria-label="Громкость" title="Громкость" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6l-5 4H4z"/><path class="volume-waves" d="M16 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12"/></svg>
+      </button>
+    </div>
+    <div class="volume-popover hidden" id="volumePopover" role="group" aria-label="Управление громкостью">
+      <div class="volume-popover-heading"><strong>Громкость</strong><button id="closeVolume" aria-label="Закрыть">×</button></div>
+      <div class="volume-slider-row" id="volumeSliderRow">
+        <button id="volumeDown" aria-label="Тише">−</button>
+        <input id="volumeSlider" type="range" min="0" max="100" value="100" aria-label="Громкость">
+        <button id="volumeUp" aria-label="Громче">＋</button>
+      </div>
+      <p class="volume-note" id="volumeNote"></p>
+    </div>
     <audio id="audioPlayer" preload="none" playsinline></audio>
   </aside>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

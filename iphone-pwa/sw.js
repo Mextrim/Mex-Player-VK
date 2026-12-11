@@ -1,4 +1,4 @@
-const CACHE = 'mex-player-iphone-v2';
+const CACHE = 'mex-player-iphone-v3';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './radio-stations.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {

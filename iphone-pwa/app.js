@@ -1,10 +1,18 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const audio = $('#audioPlayer');
-const state = { stations: [], genre: 'all', query: '', favorites: new Set(), currentId: null, currentType: null, localFiles: [], localIndex: -1, toastTimer: 0, vkToken: '', vkUserId: '', vkMode: 'mine', vkTracks: [], vkOffset: 0, vkTotal: 0, vkPlaylists: [], vkQueue: [], vkQueueIndex: -1, vkJsonpSeq: 0, vkRefreshPending: false, vkInitialized: false };
+const state = { stations: [], genre: 'all', query: '', favorites: new Set(), currentId: null, currentType: null, localFiles: [], localIndex: -1, toastTimer: 0, volume: 1, vkToken: '', vkUserId: '', vkMode: 'mine', vkTracks: [], vkOffset: 0, vkTotal: 0, vkPlaylists: [], vkQueue: [], vkQueueIndex: -1, vkJsonpSeq: 0, vkRefreshPending: false, vkInitialized: false };
 
 try { state.favorites = new Set(JSON.parse(localStorage.getItem('mex-iphone-favorites') || '[]')); } catch { state.favorites = new Set(); }
 try { state.vkToken = localStorage.getItem('mex-iphone-vk-token') || ''; state.vkUserId = localStorage.getItem('mex-iphone-vk-user') || ''; } catch { /* private browsing can disable storage */ }
+try { const storedVolume = Number(localStorage.getItem('mex-iphone-volume')); if (Number.isFinite(storedVolume)) state.volume = Math.max(0, Math.min(1, storedVolume)); } catch { /* optional */ }
+
+const canSetAudioVolume = (() => {
+  const probe = document.createElement('audio');
+  try { probe.volume = 0.5; return Math.abs(probe.volume - 0.5) < 0.01; }
+  catch { return false; }
+})();
+if (canSetAudioVolume) audio.volume = state.volume;
 
 const icons = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>',
@@ -27,6 +35,42 @@ function toast(message) {
 
 function activeSourceId() { return state.currentId; }
 
+function updateTransportControls() {
+  const canSkip = (state.currentType === 'vk' && state.vkQueue.length > 1) || (state.currentType === 'local' && state.localFiles.length > 1);
+  $('#previousButton').disabled = !canSkip;
+  $('#nextButton').disabled = !canSkip;
+  $('#volumeButton').classList.toggle('muted', canSetAudioVolume && state.volume === 0);
+}
+
+function setPlayerVolume(value) {
+  state.volume = Math.max(0, Math.min(1, Number(value)));
+  if (!canSetAudioVolume) return;
+  audio.volume = state.volume;
+  try { localStorage.setItem('mex-iphone-volume', String(state.volume)); } catch { /* optional */ }
+  $('#volumeSlider').value = String(Math.round(state.volume * 100));
+  updateTransportControls();
+}
+
+function showVolumePanel(show = true) {
+  const panel = $('#volumePopover');
+  panel.classList.toggle('hidden', !show);
+  $('#volumeButton').setAttribute('aria-expanded', String(show));
+}
+
+function configureVolumeControls() {
+  const slider = $('#volumeSlider');
+  const row = $('#volumeSliderRow');
+  if (canSetAudioVolume) {
+    slider.value = String(Math.round(state.volume * 100));
+    $('#volumeNote').textContent = 'Измените громкость ползунком или кнопками.';
+  } else {
+    row.classList.add('hidden');
+    $('#volumeButton').title = 'Изменить громкость кнопками iPhone';
+    $('#volumeButton').setAttribute('aria-label', 'Громкость управляется кнопками iPhone');
+    $('#volumeNote').textContent = 'Safari на iPhone не даёт веб-приложениям менять системную громкость. Используйте боковые кнопки iPhone или ползунок в Пункте управления.';
+  }
+}
+
 function updatePlayerButtons() {
   const playing = !audio.paused && !audio.ended;
   const oldIcon = $('#playIcon');
@@ -44,6 +88,7 @@ function updatePlayerButtons() {
     const button = $('.local-play', row);
     if (button) button.textContent = active && playing ? 'Ⅱ' : '▶';
   });
+  updateTransportControls();
 }
 
 function stationCard(station) {
@@ -511,6 +556,18 @@ $('#filters').addEventListener('click', event => {
 $('#stationSearch').addEventListener('input', event => { state.query = event.target.value; renderStations(); });
 $$('.tab').forEach(tab => tab.addEventListener('click', () => setView(tab.dataset.view)));
 $('#playButton').addEventListener('click', () => audio.paused ? audio.play().catch(() => {}) : audio.pause());
+$('#previousButton').addEventListener('click', playPreviousTrack);
+$('#nextButton').addEventListener('click', playNextTrack);
+$('#volumeButton').addEventListener('click', event => {
+  event.stopPropagation();
+  showVolumePanel($('#volumePopover').classList.contains('hidden'));
+});
+$('#closeVolume').addEventListener('click', () => showVolumePanel(false));
+$('#volumeSlider').addEventListener('input', event => setPlayerVolume(Number(event.target.value) / 100));
+$('#volumeDown').addEventListener('click', () => setPlayerVolume(state.volume - 0.1));
+$('#volumeUp').addEventListener('click', () => setPlayerVolume(state.volume + 0.1));
+$('#volumePopover').addEventListener('click', event => event.stopPropagation());
+document.addEventListener('click', () => showVolumePanel(false));
 $('#localList').addEventListener('click', event => {
   const button = event.target.closest('.local-play');
   if (button) playLocal(Number(button.dataset.index));
@@ -560,8 +617,14 @@ $('#vkMoreButton').addEventListener('click', () => {
 
 audio.addEventListener('play', updatePlayerButtons);
 audio.addEventListener('pause', updatePlayerButtons);
+audio.addEventListener('volumechange', () => {
+  if (!canSetAudioVolume) return;
+  state.volume = audio.volume;
+  $('#volumeSlider').value = String(Math.round(state.volume * 100));
+  updateTransportControls();
+});
 audio.addEventListener('ended', () => {
-  if (state.currentType === 'vk') playNextVkTrack(1);
+  if (state.currentType === 'vk' && state.vkQueue.length > 1) playNextVkTrack(1);
   else if (state.localIndex >= 0) playNextLocal();
   else updatePlayerButtons();
 });
@@ -580,6 +643,7 @@ $('#installButton').addEventListener('click', showInstallHelp);
 $('#dismissInstall').addEventListener('click', () => $('#installCard').classList.add('collapsed'));
 
 async function boot() {
+  configureVolumeControls();
   try {
     const response = await fetch('./radio-stations.json');
     if (!response.ok) throw new Error('Station list unavailable');
