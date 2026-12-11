@@ -1092,6 +1092,15 @@ function playStation(station) {
   updatePlayingCardsState();
 }
 
+function playStationById(stationId) {
+  const station = radioStations.find(item => item.id === stationId);
+  if (!station) {
+    showToast('Не удалось найти радиостанцию', 'fa-solid fa-triangle-exclamation');
+    return;
+  }
+  playStation(station);
+}
+
 function stationBadgeInner(station, playing, isHome) {
   const hasQ = getRadioQualities(station).length > 1;
   const head = playing ? (isHome ? '● LIVE' : '● В ЭФИРЕ') : '';
@@ -2789,7 +2798,7 @@ function renderGenreGrid() {
   if (!container) return;
   container.innerHTML = '';
   // Featured top stations for Home Screen
-  const featuredIds = ['ep', 'record', 'dfm', 'newradio', 'rusradio', 'nashe', 'rec_phonk', 'rec_bighits', 'montecarlo', 'rec_sd90'];
+  const featuredIds = ['tvoefm', 'ep', 'record', 'dfm', 'newradio', 'rusradio', 'nashe', 'rec_phonk', 'rec_bighits', 'montecarlo'];
   const featured = radioStations.filter(s => featuredIds.includes(s.id));
 
   const frag = document.createDocumentFragment();
@@ -5410,7 +5419,7 @@ function isVersionOlderThan(version, minimum) {
 }
 
 function openLatestAndroidApk() {
-  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v2.0.0.apk';
+  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v0.0.2-build17.apk';
   closeModal('legacyAndroidUpdateModal');
   if (window.MexAndroid && window.MexAndroid.openExternalUrl) {
     window.MexAndroid.openExternalUrl(url);

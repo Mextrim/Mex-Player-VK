@@ -17,6 +17,7 @@ include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
 const RADIO_STATIONS_JSON: &str = include_str!("../radio_stations.json");
 
 const API_PORT: u16 = 37456;
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 static SESSION: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
 static CURRENT: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
 static CACHE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -112,19 +113,20 @@ fn is_newer_version(current: &str, candidate: &str) -> bool {
 }
 
 fn check_update() -> String {
+    let user_agent = format!("MexPlayer-Android/{APP_VERSION}");
     let response =
         ureq::get("https://api.github.com/repos/Mextrim/Mex-Player-VK/releases?per_page=100")
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "MexPlayer-Android/0.0.1")
+            .header("User-Agent", &user_agent)
             .call();
     let Ok(response) = response else {
-        return r#"{"ok":false,"current_version":"0.0.1","error":"network"}"#.into();
+        return serde_json::json!({"ok":false,"current_version":APP_VERSION,"error":"network"}).to_string();
     };
     let Ok(text) = response.into_body().read_to_string() else {
-        return r#"{"ok":false,"current_version":"0.0.1","error":"network"}"#.into();
+        return serde_json::json!({"ok":false,"current_version":APP_VERSION,"error":"network"}).to_string();
     };
     let Ok(releases) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return r#"{"ok":false,"current_version":"0.0.1","error":"bad_response"}"#.into();
+        return serde_json::json!({"ok":false,"current_version":APP_VERSION,"error":"bad_response"}).to_string();
     };
     let mut selected: Option<(String, String, String, String)> = None;
     for release in releases.as_array().into_iter().flatten() {
@@ -132,20 +134,20 @@ fn check_update() -> String {
             continue;
         }
         let notes = release["body"].as_str().unwrap_or("");
-        if !notes.contains("com.mexplayer.android") {
+        if !notes.lines().any(|line| line.trim() == "Android-Package: com.mexplayer.android") {
             continue;
         }
-        let tag = release["tag_name"].as_str().unwrap_or("");
-        let version = tag.trim_start_matches(['v', 'V']).to_owned();
-        if version.is_empty() || !is_newer_version("0.0.0", &version) {
-            continue;
-        }
+        let Some(version) = notes.lines().find_map(|line| {
+            line.trim().strip_prefix("Android-Version:").map(str::trim)
+        }).filter(|version| !version.is_empty()) else { continue };
+        if !is_newer_version(APP_VERSION, version) { continue; }
         let asset = release["assets"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|asset| {
-                asset["name"].as_str().unwrap_or("").ends_with(".apk")
+                asset["name"].as_str().unwrap_or("").starts_with("MexPlayer-Android-")
+                    && asset["name"].as_str().unwrap_or("").ends_with(".apk")
                     && asset["browser_download_url"]
                         .as_str()
                         .unwrap_or("")
@@ -157,7 +159,7 @@ fn check_update() -> String {
             .unwrap_or("")
             .to_owned();
         let html = release["html_url"].as_str().unwrap_or("").to_owned();
-        let candidate = (version, url, html, notes.to_owned());
+        let candidate = (version.to_owned(), url, html, notes.to_owned());
         if selected
             .as_ref()
             .map(|old| is_newer_version(&old.0, &candidate.0))
@@ -168,11 +170,11 @@ fn check_update() -> String {
     }
     match selected {
         Some((version, url, release_url, notes)) => serde_json::json!({
-            "ok":true,"platform":"android","current_version":"0.0.1","latest_version":version,
-            "has_update":is_newer_version("0.0.1", &version),"download_url":url,"release_url":release_url,"notes":notes
+            "ok":true,"platform":"android","current_version":APP_VERSION,"latest_version":version,
+            "has_update":is_newer_version(APP_VERSION, &version),"download_url":url,"release_url":release_url,"notes":notes
         }).to_string(),
         None => serde_json::json!({
-            "ok":true,"platform":"android","current_version":"0.0.1","latest_version":"0.0.1","has_update":false
+            "ok":true,"platform":"android","current_version":APP_VERSION,"latest_version":APP_VERSION,"has_update":false
         }).to_string(),
     }
 }
@@ -314,7 +316,7 @@ fn api_response(
         .unwrap_or_default();
     match path {
         "/api/configure_storage" if method == "POST" => (200, json_type, configure_storage(body)),
-        "/api/health" => (200, json_type, r#"{"ok":true,"version":"0.0.1","platform":"android-rust"}"#.into()),
+        "/api/health" => (200, json_type, serde_json::json!({"ok":true,"version":APP_VERSION,"platform":"android-rust"}).to_string()),
         "/api/current" => (200, json_type, current().lock().unwrap().to_string()),
         "/api/radio_stations" => (200, json_type, RADIO_STATIONS_JSON.to_owned()),
         "/api/set_track" if method == "POST" => {
@@ -642,8 +644,9 @@ fn cache_save(body: &[u8]) -> String {
     let size = match fs::metadata(&target) {
         Ok(m) if m.len() >= 1024 => m.len(),
         _ => {
+            let user_agent = format!("MexPlayer-Android/{APP_VERSION}");
             let response = match ureq::get(url)
-                .header("User-Agent", "MexPlayer-Android/0.0.1")
+                .header("User-Agent", &user_agent)
                 .call()
             {
                 Ok(r) => r,

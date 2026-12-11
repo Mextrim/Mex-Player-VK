@@ -1,6 +1,6 @@
 # Mex Player Android — Rust edition
 
-New application identity: `com.mexplayer.android`, version `0.0.1`. It installs
+Application identity: `com.mexplayer.android`, version `0.0.2` (build 17). It installs
 alongside the previous Mex Player package and targets Android 17 (API 37), with
 Android 5.0 (API 21) as the current minimum supported version. The universal
 APK includes 64-bit and 32-bit ARM support.
@@ -10,8 +10,8 @@ transport, audio cache, search, charts, playlists, and playlist actions are
 implemented in Rust. Android now opens the Rust mobile interface by default;
 it is written in Dioxus and compiled to WebAssembly. The interface includes
 VK login and library, VK playlists and track import, local music, favorites,
-charts, offline cache management, MP3 downloads, GitHub update/install, and 60
-radio stations with genre filters. Playback includes a sleep timer,
+charts, offline cache management, MP3 downloads, GitHub update/install, and 61
+radio stations with genre filters, including Tvoe FM. Playback includes a sleep timer,
 next/previous controls, and media notification and lock-screen integration.
 Appearance, the ten-band equalizer, shake-to-skip, vibration, and keep-screen-on
 options are available in Settings. Theme and audio settings are saved on the
@@ -36,4 +36,11 @@ cargo android apk build --release aarch64 armv7
 ```
 
 The GitHub Actions workflow builds, signs, verifies, and uploads the APK as a
-workflow artifact.
+workflow artifact. Release notes must include these exact lines so the in-app
+updater can identify the Android APK and compare its version independently from
+Windows release tags:
+
+```text
+Android-Package: com.mexplayer.android
+Android-Version: 0.0.2
+```

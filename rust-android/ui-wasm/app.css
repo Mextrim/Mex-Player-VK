@@ -48,3 +48,19 @@ a { color: inherit; text-decoration: none; }
 .queue-item.playing { border-color: #a855f788; background: linear-gradient(110deg,#a84cff22,#19cdd522); }
 .queue-index { width: 24px; color: #9999a8; text-align: center; font-size: 11px; }.queue-cover { width: 42px; height: 42px; flex: none; object-fit: cover; border-radius: 10px; }
 .queue-track-meta { display: flex; min-width: 0; flex-direction: column; gap: 4px; }.queue-track-meta strong,.queue-track-meta span { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }.queue-track-meta span { color: #9999a8; font-size: 11px; }
+
+.hero-card .hero-content { max-width: min(520px,68%); }
+.hero-station-art { position: absolute; z-index: 1; top: 50%; right: 7%; width: clamp(112px,19vw,174px); aspect-ratio: 1; transform: translateY(-50%) rotate(4deg); }
+.hero-station-art img { display: block; width: 100%; height: 100%; border: 1px solid #ffffff42; border-radius: 27px; background: #171721; box-shadow: 0 20px 55px #0009,0 0 35px #23d9dd24; object-fit: cover; }
+.hero-station-art span { position: absolute; right: -9px; bottom: -9px; padding: 8px 11px; border: 1px solid #5ae1d667; border-radius: 999px; background: #102629; color: #9af4e7; font-size: 10px; font-weight: 800; letter-spacing: .06em; box-shadow: 0 8px 22px #0008; }
+.hero-chart-link { display: inline-flex; min-height: 42px; align-items: center; margin-left: 9px; border: 0; padding: 0 8px; background: transparent; color: #d3c5ed; font-size: 12px; font-weight: 700; }
+.hero-chart-link:hover { color: #fff; }
+.radio-cta { min-height: 44px; }
+@media (max-width: 560px) {
+  .hero-card .hero-content { max-width: 100%; padding-right: 20px; }
+  .hero-card .hero-content h2,.hero-card .hero-content p:not(.eyebrow) { max-width: calc(100% - 58px); }
+  .hero-station-art { top: 18px; right: 13px; width: 68px; transform: rotate(4deg); }
+  .hero-station-art img { border-radius: 15px; }
+  .hero-station-art span { right: -8px; bottom: -8px; padding: 5px 7px; font-size: 8px; }
+  .hero-chart-link { margin-left: 4px; font-size: 11px; }
+}

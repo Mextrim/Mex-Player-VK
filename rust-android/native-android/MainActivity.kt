@@ -89,7 +89,7 @@ class MainActivity : WryActivity() {
             allowFileAccess = true
             allowContentAccess = true
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            userAgentString = "$userAgentString MexPlayerAndroid/0.0.1"
+            userAgentString = "$userAgentString MexPlayerAndroid/0.0.2"
         }
         webView.addJavascriptInterface(AndroidBridge(this, webView), "MexAndroid")
         webView.webViewClient = object : WebViewClient() {

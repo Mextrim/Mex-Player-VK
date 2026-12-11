@@ -7,6 +7,8 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::HtmlAudioElement;
 
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 struct Track {
     #[serde(default)]
@@ -343,7 +345,7 @@ fn App() -> Element {
                 button { class: "brand", onclick: move |_| page.set(Page::Home), "M" }
                 div { class: "brand-copy",
                     strong { "Mex Player" }
-                    span { "Rust edition · 0.0.1" }
+                    span { "Rust edition · {APP_VERSION}" }
                 }
                 label { class: "search-box",
                     span { "⌕" }
@@ -438,12 +440,18 @@ fn App() -> Element {
                     section { class: "hero-card",
                         div { class: "hero-glow" }
                         div { class: "hero-content",
-                            p { class: "eyebrow", "ТВОЯ МУЗЫКА — ТВОИ ПРАВИЛА" }
-                            h2 { "Слушай то, что любишь" }
-                            p { "Найди трек, запусти чарт или подключи свою медиатеку VK." }
-                            button { class: "primary-button", onclick: move |_| page.set(Page::Charts), "Открыть чарт" }
+                            p { class: "eyebrow", "НОВОЕ · ТВОЁ ФМ 24/7" }
+                            h2 { "Радио, которое точно тебе понравится" }
+                            p { "Включай прямой эфир ТВОЁ ФМ одним касанием — музыка всегда с тобой." }
+                            button { class: "primary-button radio-cta", onclick: move |_| toggle_station(tvoe_fm_station(), current),
+                                if current().as_ref().map(|track| track.is_radio && track.station_id == "tvoefm").unwrap_or(false) { "ТВОЁ ФМ · В ЭФИРЕ" } else { "▶  Слушать ТВОЁ ФМ" }
+                            }
+                            button { class: "hero-chart-link", onclick: move |_| page.set(Page::Charts), "Перейти к чартам VK →" }
                         }
-                        div { class: "hero-disc", "M" }
+                        div { class: "hero-station-art",
+                            img { src: "https://tvoefm.fun/assets/og-cover.png", alt: "ТВОЁ ФМ" }
+                            span { "● LIVE 24/7" }
+                        }
                     }
                 }
 
@@ -642,7 +650,7 @@ fn App() -> Element {
                     }
                     section { class: "settings-panel update-panel",
                         h2 { "Обновление приложения" }
-                        p { "Установленная версия: 0.0.1" }
+                        p { "Установленная версия: {APP_VERSION}" }
                         button { class: "secondary-button", disabled: checking_update(), onclick: move |_| {
                             let mut checking_update = checking_update;
                             let mut update_info = update_info;
@@ -1268,6 +1276,18 @@ fn radio_track(station: RadioStation) -> Track {
         is_radio: true,
         station_id: station.id,
         ..Track::default()
+    }
+}
+
+fn tvoe_fm_station() -> RadioStation {
+    RadioStation {
+        id: "tvoefm".to_owned(),
+        title: "ТВОЁ ФМ".to_owned(),
+        subtitle: "Твоё радио, которое точно тебе понравится".to_owned(),
+        genre: "top".to_owned(),
+        badge: "LIVE 24/7".to_owned(),
+        cover: "https://tvoefm.fun/assets/og-cover.png".to_owned(),
+        src: "https://tvoefm.fun/stream".to_owned(),
     }
 }
 
