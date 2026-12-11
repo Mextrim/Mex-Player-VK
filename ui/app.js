@@ -5407,7 +5407,7 @@ async function checkForAppUpdates(manual = false) {
       if (bSub) bSub.textContent = needsLegacyReinstall
         ? 'Сначала удалите старую версию — ключ подписи изменился.'
         : window.MexAndroid
-        ? 'Нажмите «Обновить» для загрузки и установки нового APK'
+        ? 'Откроется загрузка APK; после неё запустите файл и выберите «Установить»'
         : 'Нажмите «Обновить» — плеер скачает новую версию и перезапустится';
       if (banner) banner.style.display = 'flex';
       if (manual) {
@@ -5447,10 +5447,10 @@ async function installAppUpdate() {
     return;
   }
 
-  if (window.MexAndroid && window.MexAndroid.installApkUpdate) {
-    showToast(`Загружаем обновление v${ver}...`, 'fa-solid fa-cloud-arrow-down');
+  if (window.MexAndroid && window.MexAndroid.openExternalUrl) {
     dismissUpdateBanner();
-    window.MexAndroid.installApkUpdate(dlUrl);
+    showToast(`Открываем загрузку Mex Player v${ver}...`, 'fa-solid fa-cloud-arrow-down');
+    window.MexAndroid.openExternalUrl(dlUrl);
     return;
   }
 
@@ -5494,7 +5494,7 @@ function isVersionOlderThan(version, minimum) {
 }
 
 function openLatestAndroidApk() {
-  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-Next.apk';
+  const url = 'https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android.apk';
   closeModal('legacyAndroidUpdateModal');
   if (window.MexAndroid && window.MexAndroid.openExternalUrl) {
     window.MexAndroid.openExternalUrl(url);

@@ -66,12 +66,12 @@ jobs:
           apk='android-native/app/build/outputs/apk/release/app-release.apk'
           test -s "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
-          mkdir -p artifacts/android-v3.0.1
-          cp "$apk" artifacts/android-v3.0.1/MexPlayer-Android.apk
+          mkdir -p artifacts/android-v3.0.2
+          cp "$apk" artifacts/android-v3.0.2/MexPlayer-Android.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MexPlayer-Android-v3.0.1
-          path: artifacts/android-v3.0.1/MexPlayer-Android.apk
+          name: MexPlayer-Android-v3.0.2
+          path: artifacts/android-v3.0.2/MexPlayer-Android.apk
           if-no-files-found: error
