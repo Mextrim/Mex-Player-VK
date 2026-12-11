@@ -4950,6 +4950,60 @@ body.mini-mode .dl-status-pill {
   color: var(--accent) !important;
 }
 
+.download-folder-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: -4px 0 18px;
+  padding: 11px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  background: linear-gradient(110deg, var(--bg-card), rgba(39, 135, 245, 0.06));
+}
+.download-folder-symbol {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 12px;
+  background: rgba(39, 135, 245, 0.14);
+  color: var(--accent);
+  font-size: 16px;
+}
+.download-folder-info {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+}
+.download-folder-info > span {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.download-folder-info > strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.download-folder-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 7px;
+}
+.download-folder-actions .btn-ghost {
+  padding: 7px 11px;
+  white-space: nowrap;
+}
+.download-folder-actions button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .vk-playlists-section {
   margin-bottom: 18px;
 }

@@ -470,7 +470,13 @@ fn install_windows_update(download_url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn mp3_downloads_dir(app_dir: &Path) -> PathBuf {
+fn configured_mp3_downloads_dir(app_dir: &Path) -> Option<PathBuf> {
+    let setting = fs::read_to_string(app_dir.join("download_folder.txt")).ok()?;
+    let path = PathBuf::from(setting.trim());
+    if path.is_dir() { Some(path) } else { None }
+}
+
+fn default_mp3_downloads_dir(app_dir: &Path) -> PathBuf {
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let music_dir = PathBuf::from(&profile).join("Music").join("Mex Player");
         if fs::create_dir_all(&music_dir).is_ok() {
@@ -484,6 +490,81 @@ fn mp3_downloads_dir(app_dir: &Path) -> PathBuf {
     let fallback = app_dir.join("downloads");
     let _ = fs::create_dir_all(&fallback);
     fallback
+}
+
+fn mp3_downloads_dir(app_dir: &Path) -> PathBuf {
+    if let Some(dir) = configured_mp3_downloads_dir(app_dir) {
+        if fs::create_dir_all(&dir).is_ok() {
+            return dir;
+        }
+    }
+    default_mp3_downloads_dir(app_dir)
+}
+
+fn download_folder_info(app_dir: &Path) -> serde_json::Value {
+    let custom = configured_mp3_downloads_dir(app_dir).is_some();
+    serde_json::json!({
+        "ok": true,
+        "path": mp3_downloads_dir(app_dir).to_string_lossy().to_string(),
+        "is_custom": custom
+    })
+}
+
+fn reset_mp3_downloads_dir(app_dir: &Path) -> Result<(), String> {
+    let setting = app_dir.join("download_folder.txt");
+    match fs::remove_file(setting) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("Не удалось сбросить папку загрузок".to_string()),
+    }
+}
+
+fn select_mp3_downloads_dir(app_dir: &Path) -> Result<Option<PathBuf>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        const PICK_FOLDER_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = 'Выберите папку для загруженной музыки'
+$dialog.ShowNewFolderButton = $true
+if (Test-Path -LiteralPath $env:MEXPLAYER_INITIAL_DOWNLOAD_DIR -PathType Container) {
+  $dialog.SelectedPath = $env:MEXPLAYER_INITIAL_DOWNLOAD_DIR
+}
+$result = $dialog.ShowDialog()
+if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  [Console]::Write($dialog.SelectedPath)
+}
+"#;
+        let current_dir = mp3_downloads_dir(app_dir);
+        let output = hidden_command("powershell.exe")
+            .args(["-NoLogo", "-NoProfile", "-STA", "-Command", PICK_FOLDER_SCRIPT])
+            .env("MEXPLAYER_INITIAL_DOWNLOAD_DIR", current_dir)
+            .output()
+            .map_err(|_| "Не удалось открыть выбор папки".to_string())?;
+        if !output.status.success() {
+            return Err("Не удалось открыть выбор папки".to_string());
+        }
+        let selected = String::from_utf8(output.stdout)
+            .map_err(|_| "Не удалось прочитать выбранный путь".to_string())?;
+        let selected = selected.trim();
+        if selected.is_empty() {
+            return Ok(None);
+        }
+        let path = PathBuf::from(selected);
+        if !path.is_dir() {
+            return Err("Выберите существующую папку".to_string());
+        }
+        fs::write(app_dir.join("download_folder.txt"), path.to_string_lossy().as_bytes())
+            .map_err(|_| "Не удалось сохранить папку загрузок".to_string())?;
+        Ok(Some(path))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app_dir;
+        Err("Выбор папки доступен в версии для Windows".to_string())
+    }
 }
 
 fn sanitize_mp3_filename(artist: &str, title: &str) -> String {
@@ -1326,6 +1407,28 @@ fn start_obs_server(deps: ObsServerDeps) {
                             download_mp3_track(url, artist, title, &owner_id, &audio_id, &app_dir_clone)
                         } else {
                             serde_json::json!({ "ok": false, "error": "Некорректный запрос" })
+                        };
+                        let body = serde_json::to_string(&payload).unwrap_or_default();
+                        send_http_response(&mut stream, "application/json; charset=utf-8", body.as_bytes());
+                    } else if path.starts_with("/api/download_folder") && method == "GET" {
+                        let body = serde_json::to_string(&download_folder_info(&app_dir_clone)).unwrap_or_default();
+                        send_http_response(&mut stream, "application/json; charset=utf-8", body.as_bytes());
+                    } else if path.starts_with("/api/select_download_folder") && method == "POST" {
+                        let payload = match select_mp3_downloads_dir(&app_dir_clone) {
+                            Ok(Some(path)) => serde_json::json!({"ok":true,"path":path.to_string_lossy()}),
+                            Ok(None) => {
+                                let mut info = download_folder_info(&app_dir_clone);
+                                info["cancelled"] = serde_json::Value::Bool(true);
+                                info
+                            }
+                            Err(error) => serde_json::json!({"ok":false,"error":error}),
+                        };
+                        let body = serde_json::to_string(&payload).unwrap_or_default();
+                        send_http_response(&mut stream, "application/json; charset=utf-8", body.as_bytes());
+                    } else if path.starts_with("/api/reset_download_folder") && method == "POST" {
+                        let payload = match reset_mp3_downloads_dir(&app_dir_clone) {
+                            Ok(()) => download_folder_info(&app_dir_clone),
+                            Err(error) => serde_json::json!({"ok":false,"error":error}),
                         };
                         let body = serde_json::to_string(&payload).unwrap_or_default();
                         send_http_response(&mut stream, "application/json; charset=utf-8", body.as_bytes());

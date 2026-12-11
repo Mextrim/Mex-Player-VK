@@ -375,8 +375,17 @@ function isLegacyDemoTrack(t) {
   return !!(t && t.src && String(t.src).includes('soundhelix.com'));
 }
 
-// Verified High Quality 24/7 Live Radio Stations (60 Stations)
+// Verified High Quality 24/7 Live Radio Stations (61 Stations)
 const radioStations = [
+  {
+    id: "tvoefm",
+    title: "ТВОЁ ФМ",
+    subtitle: "Твоё радио, которое точно тебе понравится",
+    genre: "top",
+    badge: "LIVE 24/7",
+    cover: "https://tvoefm.fun/assets/og-cover.png",
+    src: "https://tvoefm.fun/stream"
+  },
   {
     id: "ep",
     title: "Европа Плюс",

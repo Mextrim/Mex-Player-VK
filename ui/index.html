@@ -154,7 +154,7 @@
               </button>
               <button class="btn-ghost" onclick="switchTab('radio')">
                 <i class="fa-solid fa-radio"></i>
-                Радиостанции (60)
+                Радиостанции (61)
               </button>
               <button class="btn-ghost" onclick="switchTab('mymusic')">
                 <i class="fa-solid fa-headphones"></i>
@@ -191,7 +191,7 @@
           <div class="section-actions">
             <button class="btn-ghost" onclick="switchTab('radio')">
               <i class="fa-solid fa-tower-broadcast"></i>
-              Все станции (60)
+              Все станции (61)
             </button>
           </div>
         </div>
@@ -276,7 +276,7 @@
 
         <div class="radio-filter-bar">
           <button class="radio-filter-btn active" data-genre="all" onclick="filterRadio('all', this)">
-            <i class="fa-solid fa-tower-broadcast"></i> Все (60)
+            <i class="fa-solid fa-tower-broadcast"></i> Все (61)
           </button>
           <button class="radio-filter-btn" data-genre="fav" onclick="filterRadio('fav', this)">
             <i class="fa-solid fa-heart"></i> Любимое (<span id="radioFavFilterCount">0</span>)
@@ -302,7 +302,7 @@
         </div>
 
         <div class="section-header" style="margin-top:16px">
-          <h2 class="section-title" id="radioSectionTitle"><span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-solid fa-radio"></i></span> Все радиостанции (60)</h2>
+          <h2 class="section-title" id="radioSectionTitle"><span class="section-icon-badge" style="color:var(--accent);background:rgba(39,135,245,0.14)"><i class="fa-solid fa-radio"></i></span> Все радиостанции (61)</h2>
           <span class="badge" style="background:rgba(235,59,90,0.18);color:#eb3b5a;font-weight:700"><i class="fa-solid fa-circle-dot"></i> ПРЯМОЙ ЭФИР</span>
         </div>
 
@@ -336,6 +336,10 @@
               <i class="fa-solid fa-repeat"></i>
               Повтор 1 трека
             </button>
+            <button class="btn-ghost pc-only" id="btnDownloadAllVkMusic" onclick="downloadAllVkMusic(this)" title="Скачать все доступные треки из Моей музыки VK">
+              <i class="fa-solid fa-download"></i>
+              Скачать всю музыку
+            </button>
             <button class="btn-ghost" onclick="syncVkMusic()" title="Запросить аудиозаписи и альбомы из VK заново">
               <i class="fa-solid fa-arrows-rotate"></i>
               Обновить
@@ -351,6 +355,22 @@
             <button class="btn-ghost" onclick="openModal('addTrackModal')" title="Добавить файл вручную">
               <i class="fa-solid fa-plus"></i>
               Добавить
+            </button>
+          </div>
+        </div>
+
+        <div class="download-folder-bar pc-only" id="downloadFolderBar">
+          <div class="download-folder-symbol"><i class="fa-solid fa-folder-open"></i></div>
+          <div class="download-folder-info">
+            <span>Папка для скачанной музыки</span>
+            <strong id="downloadFolderPath" title="">Загружаем путь…</strong>
+          </div>
+          <div class="download-folder-actions">
+            <button class="btn-ghost" id="btnChooseDownloadFolder" onclick="chooseDownloadFolder(this)" title="Выбрать папку на компьютере">
+              <i class="fa-solid fa-folder-open"></i> Выбрать папку
+            </button>
+            <button class="btn-ghost" id="btnResetDownloadFolder" onclick="resetDownloadFolder(this)" title="Вернуть папку Музыка / Mex Player">
+              По умолчанию
             </button>
           </div>
         </div>
@@ -387,6 +407,9 @@
             <div class="vk-album-bar-sub" id="vkAlbumSub">0 треков</div>
           </div>
           <div class="vk-album-bar-actions">
+            <button class="btn-ghost pc-only" id="btnDownloadVkAlbum" onclick="downloadActiveVkAlbum(this)" style="display:none;padding:7px 12px;font-size:12px" title="Скачать все доступные треки альбома">
+              <i class="fa-solid fa-download"></i> Скачать альбом
+            </button>
             <button class="btn-primary" onclick="playActiveVkPlaylist(false)" style="padding:7px 14px;font-size:12px">
               <i class="fa-solid fa-play"></i> Слушать
             </button>
@@ -1502,6 +1525,7 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="app.js?v=1.9.7"></script>
+  <script src="app.js?v=1.9.7-tvoefm"></script>
 </body>
 </html>
+

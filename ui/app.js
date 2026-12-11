@@ -366,8 +366,17 @@ function isLegacyDemoTrack(t) {
   return !!(t && t.src && String(t.src).includes('soundhelix.com'));
 }
 
-// Verified High Quality 24/7 Live Radio Stations (60 Stations)
+// Verified High Quality 24/7 Live Radio Stations (61 Stations)
 const radioStations = [
+  {
+    id: "tvoefm",
+    title: "ТВОЁ ФМ",
+    subtitle: "Твоё радио, которое точно тебе понравится",
+    genre: "top",
+    badge: "LIVE 24/7",
+    cover: "https://tvoefm.fun/assets/og-cover.png",
+    src: "https://tvoefm.fun/stream"
+  },
   {
     id: "ep",
     title: "Европа Плюс",
@@ -3716,6 +3725,89 @@ function openDownloadsFolder() {
   fetch(`${LOCAL_API_BASE}/api/open_downloads_dir`, { method: 'POST' }).catch(() => {});
 }
 
+function renderDownloadFolderInfo(info) {
+  const pathEl = document.getElementById('downloadFolderPath');
+  const resetBtn = document.getElementById('btnResetDownloadFolder');
+  if (!pathEl || !info || !info.ok) return;
+  const path = String(info.path || 'Музыка / Mex Player');
+  pathEl.textContent = path;
+  pathEl.title = path;
+  if (resetBtn) {
+    resetBtn.dataset.customDownloadFolder = info.is_custom ? 'true' : 'false';
+    resetBtn.disabled = !info.is_custom;
+  }
+}
+
+async function loadDownloadFolder() {
+  try {
+    const response = await fetch(`${LOCAL_API_BASE}/api/download_folder`);
+    const info = await response.json();
+    renderDownloadFolderInfo(info);
+  } catch (_) {
+    const pathEl = document.getElementById('downloadFolderPath');
+    if (pathEl) pathEl.textContent = 'Не удалось загрузить папку';
+  }
+}
+
+function isMp3DownloadBusy() {
+  return !!activeDownloadBatch || !!activeDownloadJob || downloadQueue.length > 0;
+}
+
+function setDownloadFolderButtonBusy(button, busy) {
+  if (!button) return;
+  if (busy) {
+    button.dataset.originalHtml = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Подождите…';
+  } else {
+    button.disabled = button.id === 'btnResetDownloadFolder'
+      ? button.dataset.customDownloadFolder !== 'true'
+      : false;
+    if (button.dataset.originalHtml) {
+      button.innerHTML = button.dataset.originalHtml;
+      delete button.dataset.originalHtml;
+    }
+  }
+}
+
+async function chooseDownloadFolder(button) {
+  if (isMp3DownloadBusy()) {
+    showToast('Дождитесь окончания текущей загрузки музыки', 'fa-solid fa-clock');
+    return;
+  }
+  setDownloadFolderButtonBusy(button, true);
+  try {
+    const response = await fetch(`${LOCAL_API_BASE}/api/select_download_folder`, { method: 'POST' });
+    const info = await response.json();
+    if (!info.ok) throw new Error(info.error || 'Не удалось выбрать папку');
+    renderDownloadFolderInfo(info);
+    if (!info.cancelled) showToast('Папка для скачивания сохранена', 'fa-solid fa-folder-check');
+  } catch (error) {
+    showToast(error.message || 'Не удалось выбрать папку', 'fa-solid fa-triangle-exclamation');
+  } finally {
+    setDownloadFolderButtonBusy(button, false);
+  }
+}
+
+async function resetDownloadFolder(button) {
+  if (isMp3DownloadBusy()) {
+    showToast('Дождитесь окончания текущей загрузки музыки', 'fa-solid fa-clock');
+    return;
+  }
+  setDownloadFolderButtonBusy(button, true);
+  try {
+    const response = await fetch(`${LOCAL_API_BASE}/api/reset_download_folder`, { method: 'POST' });
+    const info = await response.json();
+    if (!info.ok) throw new Error(info.error || 'Не удалось вернуть папку по умолчанию');
+    renderDownloadFolderInfo(info);
+    showToast('Папка по умолчанию: Музыка / Mex Player', 'fa-solid fa-folder');
+  } catch (error) {
+    showToast(error.message || 'Не удалось изменить папку', 'fa-solid fa-triangle-exclamation');
+  } finally {
+    setDownloadFolderButtonBusy(button, false);
+  }
+}
+
 let dlPillHideTimer = null;
 let dlPillJobId = 0;
 const dlPillDismissedJobs = new Set();
@@ -3724,6 +3816,8 @@ const downloadQueue = [];
 const downloadButtonTimers = new WeakMap();
 let activeDownloadJob = null;
 let downloadJobSequence = 0;
+let activeDownloadBatch = null;
+let downloadBatchSequence = 0;
 
 function showDownloadPill(state, title, subtitle, showFolderBtn = false, progress = null, jobId = 0) {
   const pill = document.getElementById('downloadStatusPill');
@@ -3870,6 +3964,20 @@ function getDownloadTrackLabel(track) {
 }
 
 function showDownloadJobStatus(job) {
+  if (activeDownloadBatch) {
+    const batch = activeDownloadBatch;
+    const currentTrack = batch.currentTrack || job.track;
+    const progress = batch.total ? (batch.completed / batch.total) * 100 : 0;
+    showDownloadPill(
+      'loading',
+      `Скачивание ${batch.label} · ${Math.min(batch.completed + 1, batch.total)}/${batch.total}`,
+      `${getDownloadTrackLabel(currentTrack)} · ошибок: ${batch.failed}`,
+      false,
+      progress,
+      batch.id
+    );
+    return;
+  }
   const label = getDownloadTrackLabel(job.track);
   if (job === activeDownloadJob) {
     showDownloadPill('loading', 'Скачивание MP3', label, false, null, job.id);
@@ -3985,6 +4093,111 @@ function downloadTrack(e, track, btnEl) {
 function downloadCurrentTrack() {
   if (!currentTrack) return Promise.resolve({ ok: false, error: 'no_track' });
   return downloadTrack(null, currentTrack, document.getElementById('btnDownloadCurrent'));
+}
+
+function getDownloadableTracks(tracks) {
+  const unique = new Map();
+  (Array.isArray(tracks) ? tracks : []).forEach(track => {
+    if (!track || track.isRadio || String(track.id || '').startsWith('local-')) return;
+    const hasVkId = !!(track.owner_id && track.id && !String(track.id).startsWith('vk-'));
+    if (!track.src && !hasVkId) return;
+    const key = getTrackCacheKey(track);
+    if (key && !unique.has(key)) unique.set(key, track);
+  });
+  return [...unique.values()];
+}
+
+function setBatchButtonLoading(button, loading, label) {
+  if (!button) return;
+  if (loading) {
+    button.dataset.originalHtml = button.innerHTML;
+    button.disabled = true;
+    button.classList.add('is-downloading');
+    button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Подготовка…';
+  } else {
+    button.disabled = false;
+    button.classList.remove('is-downloading');
+    if (button.dataset.originalHtml) {
+      button.innerHTML = button.dataset.originalHtml;
+      delete button.dataset.originalHtml;
+    } else if (label) {
+      button.innerHTML = `<i class="fa-solid fa-download"></i> ${escapeHtml(label)}`;
+    }
+  }
+}
+
+async function downloadTrackCollection(tracks, label, button) {
+  if (activeDownloadBatch) {
+    showToast('Дождитесь завершения текущего массового скачивания', 'fa-solid fa-clock');
+    return;
+  }
+  const downloadable = getDownloadableTracks(tracks);
+  if (downloadable.length === 0) {
+    showToast('В этом списке нет доступных для скачивания треков', 'fa-solid fa-circle-info');
+    return;
+  }
+
+  const batch = {
+    id: 1000000000 + (++downloadBatchSequence),
+    label,
+    total: downloadable.length,
+    completed: 0,
+    failed: 0,
+    currentTrack: null
+  };
+  activeDownloadBatch = batch;
+  setBatchButtonLoading(button, true);
+  showDownloadPill('loading', `Подготовка · ${label}`, `${batch.total} треков`, false, 0, batch.id);
+
+  for (const track of downloadable) {
+    batch.currentTrack = track;
+    showDownloadPill(
+      'loading',
+      `Скачивание ${label} · ${batch.completed + 1}/${batch.total}`,
+      `${getDownloadTrackLabel(track)} · ошибок: ${batch.failed}`,
+      false,
+      (batch.completed / batch.total) * 100,
+      batch.id
+    );
+    let result;
+    try {
+      result = await downloadTrack(null, track, null);
+    } catch (error) {
+      result = { ok: false, error: getDownloadErrorMessage(error) };
+    }
+    if (!result || !result.ok) batch.failed++;
+    batch.completed++;
+  }
+
+  activeDownloadBatch = null;
+  const saved = batch.total - batch.failed;
+  const summary = `${saved} из ${batch.total} треков сохранено${batch.failed ? ` · ошибок: ${batch.failed}` : ''}`;
+  showDownloadPill(
+    batch.failed ? 'error' : 'done',
+    batch.failed ? 'Скачивание завершено с ошибками' : 'Скачивание завершено',
+    summary,
+    true,
+    100,
+    batch.id
+  );
+  setBatchButtonLoading(button, false);
+  showToast(summary, batch.failed ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-circle-check');
+}
+
+function downloadAllVkMusic(button) {
+  return downloadTrackCollection(myMusicTracks, 'всей музыки', button);
+}
+
+function downloadActiveVkAlbum(button) {
+  if (!activeVkPlaylist || !activeVkPlaylist.is_album) {
+    showToast('Сначала откройте альбом VK', 'fa-solid fa-compact-disc');
+    return Promise.resolve();
+  }
+  if (!activeVkPlaylistTracks.length) {
+    showToast('Список альбома ещё не загружен', 'fa-solid fa-clock');
+    return Promise.resolve();
+  }
+  return downloadTrackCollection(activeVkPlaylistTracks, `альбома «${activeVkPlaylist.title || 'VK'}»`, button);
 }
 
 // Local Music Scan via local HTTP / IPC
@@ -4207,6 +4420,22 @@ function updateVkPlaylistsNavState() {
   }
 }
 
+function syncVkAlbumDownloadButton(loading = false) {
+  const btn = document.getElementById('btnDownloadVkAlbum');
+  if (!btn) return;
+  const isAndroid = !!(window.MexAndroid || document.body.classList.contains('android-app'));
+  if (isAndroid || !activeVkPlaylist || !activeVkPlaylist.is_album) {
+    btn.style.display = 'none';
+    btn.disabled = false;
+    return;
+  }
+  btn.style.display = 'inline-flex';
+  btn.disabled = loading || activeVkPlaylistTracks.length === 0;
+  btn.innerHTML = loading
+    ? '<i class="fa-solid fa-spinner fa-spin"></i> Загружаем…'
+    : '<i class="fa-solid fa-download"></i> Скачать альбом';
+}
+
 function bindVkPlaylistsScroll() {
   const row = document.getElementById('vkPlaylistsRow');
   if (!row || row.dataset.scrollBound) return;
@@ -4226,6 +4455,8 @@ async function openVkPlaylist(pl, autoPlay = false) {
   if (!pl) return;
   const reqSeq = ++vkPlaylistReqSeq;
   activeVkPlaylist = pl;
+  activeVkPlaylistTracks = [];
+  syncVkAlbumDownloadButton(true);
   renderVkPlaylistsShelf();
 
   const bar = document.getElementById('vkAlbumDetailBar');
@@ -4243,6 +4474,7 @@ async function openVkPlaylist(pl, autoPlay = false) {
   const cacheKey = `${pl.owner_id}_${pl.id}`;
   if (vkPlaylistTracksCache[cacheKey]) {
     activeVkPlaylistTracks = vkPlaylistTracksCache[cacheKey];
+    syncVkAlbumDownloadButton(false);
     renderTrackList(activeVkPlaylistTracks, 'myMusicTrackList');
     if (autoPlay) playActiveVkPlaylist(false);
     return;
@@ -4270,11 +4502,13 @@ async function openVkPlaylist(pl, autoPlay = false) {
       : [];
     vkPlaylistTracksCache[cacheKey] = mapped;
     activeVkPlaylistTracks = mapped;
+    syncVkAlbumDownloadButton(false);
     if (sub) sub.textContent = `${pl.artist ? pl.artist + ' · ' : ''}${mapped.length} треков`;
     renderTrackList(mapped, 'myMusicTrackList');
     if (autoPlay) playActiveVkPlaylist(false);
   } catch (e) {
     if (reqSeq !== vkPlaylistReqSeq) return;
+    syncVkAlbumDownloadButton(false);
     if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-muted)">Не удалось загрузить треки альбома</div>';
   }
 }
@@ -4282,6 +4516,7 @@ async function openVkPlaylist(pl, autoPlay = false) {
 function closeVkPlaylistView() {
   activeVkPlaylist = null;
   activeVkPlaylistTracks = [];
+  syncVkAlbumDownloadButton(false);
   const bar = document.getElementById('vkAlbumDetailBar');
   if (bar) bar.style.display = 'none';
   renderVkPlaylistsShelf();
@@ -4889,6 +5124,9 @@ function initApp() {
     }
   }
   ipcSend('log', { log: 'initApp started' });
+  if (!window.MexAndroid && !document.body.classList.contains('android-app')) {
+    loadDownloadFolder();
+  }
 
   loadAppSettings();
   applyAppSettings();

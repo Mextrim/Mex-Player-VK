@@ -1,5 +1,14 @@
 [
     {
+        "id":  "tvoefm",
+        "title":  "ТВОЁ ФМ",
+        "subtitle":  "Твоё радио, которое точно тебе понравится",
+        "genre":  "top",
+        "badge":  "LIVE 24/7",
+        "cover":  "https://tvoefm.fun/assets/og-cover.png",
+        "src":  "https://tvoefm.fun/stream"
+    },
+    {
         "id":  "ep",
         "title":  "Европа Плюс",
         "subtitle":  "106.2 FM • Топ хиты планеты",

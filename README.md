@@ -5,7 +5,7 @@
 # Mex Player
 
 **Быстрый и стильный музыкальный плеер для Windows, Android и Android Auto**  
-VK Музыка • Офлайн-кэш на Android • Скачивание MP3 • 60+ радиостанций • 8 полных тем • 10-полосный эквалайзер • Виджеты OBS • Discord Rich Presence • Автообновление
+VK Музыка • Офлайн-кэш на Android • Скачивание MP3 • 61 радиостанция • 8 полных тем • 10-полосный эквалайзер • Виджеты OBS • Discord Rich Presence • Автообновление
 
 [![Release](https://img.shields.io/github/v/release/Mextrim/Mex-Player-VK?style=for-the-badge&color=2787F5&label=Релиз)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-VKPlayer.exe%20(3.7%20MB)-00D4FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Mextrim/Mex-Player-VK/releases/latest)
@@ -15,7 +15,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 <br/>
 
 [⬇️ Скачать для Windows (EXE)](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/VKPlayer.exe) &nbsp;•&nbsp;
-[📱 Скачать APK для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v2.0.0.apk) &nbsp;•&nbsp;
+[📱 Скачать APK для Android](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v0.0.1-build16.apk) &nbsp;•&nbsp;
 [📦 Все релизы](https://github.com/Mextrim/Mex-Player-VK/releases)
 
 </div>
@@ -129,7 +129,7 @@ VK Музыка • Офлайн-кэш на Android • Скачивание MP
 3. *(Опционально)* Подключите аккаунт VK через **«Вход через VK ID»** для доступа к чартам и вашей музыке.
 
 ### Android
-1. Нажмите [**Скачать Mex Player для Android**](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v2.0.0.apk) на телефоне. Если откроется страница релиза, скачайте `MexPlayer-Android-v2.0.0.apk` из раздела **Assets**.
+1. Нажмите [**Скачать Mex Player для Android**](https://github.com/Mextrim/Mex-Player-VK/releases/latest/download/MexPlayer-Android-v0.0.1-build16.apk) на телефоне. Если откроется страница релиза, скачайте `MexPlayer-Android-v0.0.1-build16.apk` из раздела **Assets**.
 2. Откройте скачанный APK из уведомления браузера или папки **Загрузки**.
 3. При запросе Android разрешите установку приложений для браузера или файлового менеджера, которым скачали APK, затем вернитесь к установщику и нажмите **Установить**.
 4. Если установщик сообщает о конфликте подписи, удалите старую версию Mex Player и повторите установку. Это требуется только для версий до v1.9.6; при удалении пропадёт офлайн-кэш приложения.
