@@ -1304,12 +1304,34 @@ public class LocalServer {
         try {
             String token = loadSession().optString("token", "").trim();
             if (token.isEmpty()) return "{\"ok\":false,\"error\":\"no_token\",\"tracks\":[]}";
-            StringBuilder pb = new StringBuilder("count=200&access_token=").append(enc(token)).append("&v=5.131");
-            if (oid != null && !oid.isEmpty()) pb.append("&owner_id=").append(enc(oid));
-            if (aid != null && !aid.isEmpty()) pb.append("&album_id=").append(enc(aid));
-            if (akey != null && !akey.isEmpty()) pb.append("&access_key=").append(enc(akey));
-            String raw = vkApiCall("audio.get", pb.toString());
-            JSONArray tracks = raw != null ? extractAudioItems(raw) : new JSONArray();
+            final int pageSize = 100;
+            final int maxTracks = 5000;
+            int offset = 0;
+            int totalCount = -1;
+            JSONArray tracks = new JSONArray();
+            while (offset < maxTracks) {
+                int count = Math.min(pageSize, maxTracks - offset);
+                StringBuilder pb = new StringBuilder("count=").append(count)
+                    .append("&offset=").append(offset)
+                    .append("&access_token=").append(enc(token)).append("&v=5.131");
+                if (oid != null && !oid.isEmpty()) pb.append("&owner_id=").append(enc(oid));
+                if (aid != null && !aid.isEmpty()) pb.append("&album_id=").append(enc(aid));
+                if (akey != null && !akey.isEmpty()) pb.append("&access_key=").append(enc(akey));
+                String raw = vkApiCall("audio.get", pb.toString());
+                if (raw == null) break;
+
+                JSONObject root = new JSONObject(raw);
+                JSONObject response = root.optJSONObject("response");
+                JSONArray items = response != null ? response.optJSONArray("items") : null;
+                if (items == null || items.length() == 0) break;
+                if (totalCount < 0 && response.has("count")) totalCount = response.optInt("count", -1);
+
+                JSONArray pageTracks = extractAudioItems(raw);
+                for (int i = 0; i < pageTracks.length(); i++) tracks.put(pageTracks.opt(i));
+                int received = items.length();
+                offset += received;
+                if ((totalCount >= 0 && offset >= totalCount) || received < count) break;
+            }
             JSONObject r = new JSONObject();
             r.put("ok", true);
             r.put("tracks", tracks);

@@ -1209,29 +1209,11 @@ fn fetch_vk_playlist_tracks(
     fallback_search: &str,
     count: &str,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let params = [
-        ("owner_id", owner_id),
-        ("album_id", album_id),
-        ("access_key", access_key),
-        ("count", count),
-    ];
-    if let Some(val) = vk_api_call("audio.get", &params, token) {
-        if let Some(items) = val
-            .get("response")
-            .and_then(|r| r.get("items"))
-            .and_then(|i| i.as_array())
-        {
-            let tracks = compact_vk_tracks(items);
-            if !tracks.is_empty() {
-                return Ok(tracks);
-            }
-        }
-        if let Some(err) = val.get("error") {
-            let code = err.get("error_code").and_then(|c| c.as_i64()).unwrap_or(0);
-            if code == 5 || code == 15 {
-                return Err("auth_required".to_string());
-            }
-        }
+    let max_tracks = count.parse::<usize>().unwrap_or(100).clamp(1, 5000);
+    match fetch_vk_playlist_track_pages(token, owner_id, album_id, access_key, max_tracks) {
+        Ok(tracks) => return Ok(tracks),
+        Err(error) if error == "auth_required" => return Err(error),
+        _ => {}
     }
 
     // Fallback: discover current playlist ID / access_key via audio.searchPlaylists
@@ -1266,25 +1248,15 @@ fn fetch_vk_playlist_tracks(
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
                     if !oid.is_empty() && !pid.is_empty() {
-                        if let Some(val2) = vk_api_call(
-                            "audio.get",
-                            &[
-                                ("owner_id", &oid),
-                                ("album_id", &pid),
-                                ("access_key", akey),
-                                ("count", count),
-                            ],
+                        if let Ok(tracks) = fetch_vk_playlist_track_pages(
                             token,
+                            &oid,
+                            &pid,
+                            akey,
+                            max_tracks,
                         ) {
-                            if let Some(items) = val2
-                                .get("response")
-                                .and_then(|r| r.get("items"))
-                                .and_then(|i| i.as_array())
-                            {
-                                let tracks = compact_vk_tracks(items);
-                                if !tracks.is_empty() {
-                                    return Ok(tracks);
-                                }
+                            if !tracks.is_empty() {
+                                return Ok(tracks);
                             }
                         }
                     }
@@ -1304,6 +1276,69 @@ fn fetch_vk_playlist_tracks(
         }
     }
     Err("empty".to_string())
+}
+
+fn fetch_vk_playlist_track_pages(
+    token: &str,
+    owner_id: &str,
+    album_id: &str,
+    access_key: &str,
+    max_tracks: usize,
+) -> Result<Vec<serde_json::Value>, String> {
+    const PAGE_SIZE: usize = 100;
+    let max_tracks = max_tracks.clamp(1, 5000);
+    let mut tracks = Vec::new();
+    let mut offset = 0usize;
+    let mut total_count = None;
+
+    while offset < max_tracks {
+        let page_count = PAGE_SIZE.min(max_tracks - offset);
+        let count_param = page_count.to_string();
+        let offset_param = offset.to_string();
+        let mut params: Vec<(&str, &str)> = vec![
+            ("count", count_param.as_str()),
+            ("offset", offset_param.as_str()),
+        ];
+        if !owner_id.is_empty() {
+            params.push(("owner_id", owner_id));
+        }
+        if !album_id.is_empty() {
+            params.push(("album_id", album_id));
+        }
+        if !access_key.is_empty() {
+            params.push(("access_key", access_key));
+        }
+
+        let Some(value) = vk_api_call("audio.get", &params, token) else {
+            return if tracks.is_empty() { Err("network".to_string()) } else { Ok(tracks) };
+        };
+        if let Some(error) = value.get("error") {
+            let code = error.get("error_code").and_then(|c| c.as_i64()).unwrap_or(0);
+            if code == 5 || code == 15 {
+                return Err("auth_required".to_string());
+            }
+            return if tracks.is_empty() { Err("vk_error".to_string()) } else { Ok(tracks) };
+        }
+
+        let response = value.get("response").unwrap_or(&value);
+        if total_count.is_none() {
+            total_count = response.get("count").and_then(|c| c.as_u64()).map(|n| n as usize);
+        }
+        let Some(items) = response.get("items").and_then(|items| items.as_array()) else {
+            break;
+        };
+        if items.is_empty() {
+            break;
+        }
+        let received = items.len();
+        tracks.extend(compact_vk_tracks(items));
+        offset += received;
+        if total_count.map(|total| offset >= total).unwrap_or(false) || received < page_count {
+            break;
+        }
+    }
+
+    if tracks.is_empty() { Err("empty".to_string()) } else { Ok(tracks) }
 }
 
 fn start_obs_server(deps: ObsServerDeps) {
@@ -1694,19 +1729,13 @@ fn start_obs_server(deps: ObsServerDeps) {
                                 else if let Some(v) = kv.strip_prefix("album_id=") { aid = urlencoding_decode(v); }
                                 else if let Some(v) = kv.strip_prefix("access_key=") { akey = urlencoding_decode(v); }
                             }
-                            let mut params: Vec<(&str, &str)> = vec![("count", "200")];
-                            if !oid.is_empty() { params.push(("owner_id", &oid)); }
-                            if !aid.is_empty() { params.push(("album_id", &aid)); }
-                            if !akey.is_empty() { params.push(("access_key", &akey)); }
-                            let tracks = if let Some(val) = vk_api_call("audio.get", &params, &session.token) {
-                                val.get("response")
-                                    .and_then(|r| r.get("items"))
-                                    .and_then(|i| i.as_array())
-                                    .map(|items| compact_vk_tracks(items))
-                                    .unwrap_or_default()
-                            } else {
-                                Vec::new()
-                            };
+                            let tracks = fetch_vk_playlist_track_pages(
+                                &session.token,
+                                &oid,
+                                &aid,
+                                &akey,
+                                5000,
+                            ).unwrap_or_default();
                             let payload = serde_json::json!({
                                 "ok": true,
                                 "tracks": tracks
