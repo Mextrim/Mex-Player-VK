@@ -1422,14 +1422,35 @@ public class LocalServer {
             String latest = tag.replaceFirst("^[vV]", "");
             String releaseUrl = rel.optString("html_url", "https://github.com/Mextrim/Mex-Player-VK/releases");
             String notes = rel.optString("body", "");
+            String releasePackage = "";
+            String releaseAssetName = "";
+            boolean hasPackageMetadata = false;
+            boolean packageMatches = false;
+            String installedPackage = context.getPackageName();
+            for (String line : notes.split("\\R")) {
+                String trimmed = line.trim();
+                if (trimmed.startsWith("Android-Package:")) {
+                    hasPackageMetadata = true;
+                    releasePackage = trimmed.substring("Android-Package:".length()).trim();
+                    if (releasePackage.equals(installedPackage)) packageMatches = true;
+                } else if (trimmed.startsWith("Android-Asset:")) {
+                    String assetForPackage = trimmed.substring("Android-Asset:".length()).trim();
+                    if (releasePackage.equals(installedPackage)) releaseAssetName = assetForPackage;
+                }
+            }
+            if (hasPackageMetadata && !packageMatches) {
+                return "{\"ok\":true,\"platform\":\"android\",\"current_version\":\"" + APP_VERSION
+                        + "\",\"latest_version\":\"" + APP_VERSION + "\",\"has_update\":false}";
+            }
             String downloadUrl = "";
             JSONArray assets = rel.optJSONArray("assets");
             if (assets != null) {
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject as = assets.optJSONObject(i);
                     if (as == null) continue;
-                    String name = as.optString("name", "").toLowerCase();
-                    if (name.endsWith(".apk")) {
+                    String assetName = as.optString("name", "");
+                    String name = assetName.toLowerCase();
+                    if (name.endsWith(".apk") && (releaseAssetName.isEmpty() || releaseAssetName.equalsIgnoreCase(assetName))) {
                         downloadUrl = as.optString("browser_download_url", "");
                         break;
                     }

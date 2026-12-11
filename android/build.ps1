@@ -6,12 +6,23 @@
 
 param(
     [string]$Output = '',
-    [string]$SdkRoot = ''
+    [string]$SdkRoot = '',
+    [string]$ApplicationId = 'com.mexplayer.app',
+    [string]$VersionName = '1.9.17',
+    [int]$VersionCode = 35,
+    [int]$MinSdkVersion = 21,
+    [int]$TargetSdkVersion = 35
 )
 
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Output) { $Output = Join-Path $repoRoot 'MexPlayer.apk' }
+if ($ApplicationId -notmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$') {
+    throw "Invalid Android application id: $ApplicationId"
+}
+if ($VersionCode -lt 1 -or $MinSdkVersion -lt 21 -or $TargetSdkVersion -lt $MinSdkVersion) {
+    throw 'VersionCode must be positive, minSdkVersion must be 21 or newer, and targetSdkVersion must not be below minSdkVersion.'
+}
 $outputDirectory = Split-Path -Parent $Output
 if ($outputDirectory) { New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null }
 
@@ -43,15 +54,41 @@ Write-Host "Building with $($buildTools.Name) / $($platform.Name)"
 
 function Invoke-Native {
     param([string]$Exe, [string[]]$Arguments, [string]$Step)
-    & $Exe @Arguments 2>&1 | ForEach-Object { Write-Host $_ }
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Exe @Arguments 2>&1 | ForEach-Object { Write-Host $_ } }
+    finally { $ErrorActionPreference = $previousErrorAction }
     if ($LASTEXITCODE -ne 0) { throw "$Step failed (exit $LASTEXITCODE)" }
 }
 
 try {
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     New-Item -ItemType Directory -Path $work | Out-Null
     Copy-Item (Join-Path $PSScriptRoot 'AndroidManifest.xml') $work
     Copy-Item (Join-Path $PSScriptRoot 'res') $work -Recurse
     Copy-Item (Join-Path $PSScriptRoot 'src') $work -Recurse
+    $manifestPath = Join-Path $work 'AndroidManifest.xml'
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw
+    $manifest = [regex]::Replace($manifest, 'package="[^"]+"', "package=`"$ApplicationId`"", 1)
+    $manifest = [regex]::Replace($manifest, 'android:versionCode="\d+"', "android:versionCode=`"$VersionCode`"", 1)
+    $manifest = [regex]::Replace($manifest, 'android:versionName="[^"]+"', "android:versionName=`"$VersionName`"", 1)
+    $manifest = [regex]::Replace($manifest, 'android:minSdkVersion="\d+"', "android:minSdkVersion=`"$MinSdkVersion`"", 1)
+    $manifest = [regex]::Replace($manifest, 'android:targetSdkVersion="\d+"', "android:targetSdkVersion=`"$TargetSdkVersion`"", 1)
+    if ($ApplicationId -ne 'com.mexplayer.app') {
+        # A new application id gives users a clean install path when Android
+        # rejects an in-place update signed by a different historical key.
+        Get-ChildItem (Join-Path $work 'src') -Recurse -Filter *.java | ForEach-Object {
+            $source = Get-Content -LiteralPath $_.FullName -Raw
+            $source = $source.Replace('com.mexplayer.app', $ApplicationId)
+            [System.IO.File]::WriteAllText($_.FullName, $source, $utf8NoBom)
+        }
+    }
+    Get-ChildItem (Join-Path $work 'src') -Recurse -Filter LocalServer.java | ForEach-Object {
+        $source = Get-Content -LiteralPath $_.FullName -Raw
+        $source = [regex]::Replace($source, 'APP_VERSION = "[^"]+"', "APP_VERSION = `"$VersionName`"", 1)
+        [System.IO.File]::WriteAllText($_.FullName, $source, $utf8NoBom)
+    }
+    [System.IO.File]::WriteAllText($manifestPath, $manifest, $utf8NoBom)
     $webAssets = Join-Path $work 'assets\www'
     New-Item -ItemType Directory -Path $webAssets -Force | Out-Null
     Copy-Item (Join-Path $repoRoot 'ui\*') $webAssets -Recurse -Force
@@ -62,7 +99,7 @@ try {
     Invoke-Native "$($buildTools.FullName)\aapt2.exe" @(
         'link', '-o', (Join-Path $work 'unsigned.apk'),
         '-I', $androidJar,
-        '--manifest', (Join-Path $work 'AndroidManifest.xml'),
+        '--manifest', $manifestPath,
         '-A', (Join-Path $work 'assets'),
         '--java', (Join-Path $work 'gen'),
         '--auto-add-overlay',
@@ -95,7 +132,8 @@ try {
     }
 
     $sources = @(Get-ChildItem (Join-Path $work 'src') -Recurse -Filter *.java | ForEach-Object { $_.FullName })
-    $sources += Join-Path $work 'gen\com\mexplayer\app\R.java'
+    $rPath = Join-Path $work ('gen\' + $ApplicationId.Replace('.', '\') + '\R.java')
+    $sources += $rPath
     New-Item -ItemType Directory -Path (Join-Path $work 'classes') | Out-Null
     $javacArgs = @(
         '-encoding', 'UTF-8', '-source', '8', '-target', '8',
@@ -107,7 +145,7 @@ try {
     $classFiles = @(Get-ChildItem (Join-Path $work 'classes') -Recurse -Filter *.class | ForEach-Object { $_.FullName })
     New-Item -ItemType Directory -Path (Join-Path $work 'dex') | Out-Null
     $d8Args = @(
-        '--lib', $androidJar, '--min-api', '21',
+        '--lib', $androidJar, '--min-api', "$MinSdkVersion",
         '--output', (Join-Path $work 'dex')
     ) + $classFiles
     Invoke-Native "$($buildTools.FullName)\d8.bat" $d8Args 'd8'
