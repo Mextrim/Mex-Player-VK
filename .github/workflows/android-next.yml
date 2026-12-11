@@ -1,4 +1,4 @@
-name: Mex Player Next Android APK
+name: Mex Player Android APK
 
 on:
   push:
@@ -66,12 +66,12 @@ jobs:
           apk='android-native/app/build/outputs/apk/release/app-release.apk'
           test -s "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
-          mkdir -p artifacts/android-next-v3.0.0
-          cp "$apk" artifacts/android-next-v3.0.0/MexPlayer-Android-Next.apk
+          mkdir -p artifacts/android-v3.0.1
+          cp "$apk" artifacts/android-v3.0.1/MexPlayer-Android.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MexPlayer-Android-Next-v3.0.0
-          path: artifacts/android-next-v3.0.0/MexPlayer-Android-Next.apk
+          name: MexPlayer-Android-v3.0.1
+          path: artifacts/android-v3.0.1/MexPlayer-Android.apk
           if-no-files-found: error
