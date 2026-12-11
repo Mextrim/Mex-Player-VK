@@ -6,7 +6,11 @@ discord_config.json
 current_track.txt
 *.idsig
 *.jks
-!android/signing/mexplayer-release.jks
+*.p12
+android/signing/keystore.properties
+android/signing/mexplayer-release-key.pem
+android/signing/mexplayer-release-key-pkcs8.pem
+android/signing/mexplayer-release-cert.pem
 *.log
 android-rust/
 android-rewrite/

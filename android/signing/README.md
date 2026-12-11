@@ -16,8 +16,7 @@ The script:
    shared `ui/` folder (as `assets/www`) into a temporary directory;
 2. compiles resources with `aapt2` and Java sources with `javac`;
 3. converts classes to `classes.dex` with `d8`;
-4. aligns the APK with `zipalign` and signs it with
-   `android/signing/mexplayer-release.jks`;
+4. aligns the APK with the local PKCS#12 signing file in `android/signing/`;
 5. writes the signed APK to `MexPlayer.apk` in the repository root and
    verifies its signature.
 
@@ -26,14 +25,13 @@ Build tool versions are chosen from the newest installed `build-tools` and
 
 ## Signing key
 
-`android/signing/mexplayer-release.jks` is the release signing key for the
-Android build (alias `mexplayer`). Its credentials live in
-`android/signing/keystore.properties`.
+`mexplayer-release.p12` is the local release signing key. It is ignored by Git
+and its file permissions are restricted to the current Windows user. Never
+commit signing keys, keystores, or passwords.
 
-This key differs from the certificate on the public MexPlayer.apk v1.9.5.
-The first install of a build signed with this key must remove v1.9.5 first;
-future builds from this repository can update over it.
+If the private key is rotated or lost, Android requires users to uninstall the
+old app before installing a build signed with the replacement key. Uninstalling
+removes the app's local data and offline cache.
 
-Keep this key: Android only installs an update if it is signed with the same
-certificate. If the key is lost, users will have to uninstall the app once
-before installing a build signed with a new key.
+Keep the private key backed up securely. Android only installs an update when
+it is signed with the same certificate.

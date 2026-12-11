@@ -33,16 +33,8 @@ if (-not $buildTools -or -not $platform) { throw "build-tools or platforms not f
 
 $androidJar = Join-Path $platform.FullName 'android.jar'
 $signingDir = Join-Path $PSScriptRoot 'signing'
-$propsPath = Join-Path $signingDir 'keystore.properties'
-if (-not (Test-Path $propsPath)) { throw "Missing $propsPath" }
-
-$props = @{}
-Get-Content $propsPath | Where-Object { $_ -match '=' -and $_ -notmatch '^\s*#' } | ForEach-Object {
-    $key, $value = $_ -split '=', 2
-    $props[$key.Trim()] = $value.Trim()
-}
-$ksPath = Join-Path $signingDir $props['storeFile']
-if (-not (Test-Path $ksPath)) { throw "Missing signing key $ksPath" }
+$keystorePath = Join-Path $signingDir 'mexplayer-release.p12'
+if (-not (Test-Path $keystorePath)) { throw "Missing local signing key $keystorePath" }
 $indexPath = Join-Path $repoRoot 'ui\index.html'
 if (-not (Test-Path $indexPath -PathType Leaf)) { throw "Missing Android web app entry point: $indexPath" }
 
@@ -140,10 +132,10 @@ try {
         '--v1-signing-enabled', 'true',
         '--v2-signing-enabled', 'true',
         '--v3-signing-enabled', 'true',
-        '--ks', $ksPath,
-        '--ks-key-alias', $props['keyAlias'],
-        '--ks-pass', ('pass:' + $props['storePassword']),
-        '--key-pass', ('pass:' + $props['keyPassword']),
+        '--ks', $keystorePath,
+        '--ks-pass', 'pass:',
+        '--ks-key-alias', 'mexplayer',
+        '--key-pass', 'pass:',
         '--out', (Join-Path $work 'signed.apk'),
         (Join-Path $work 'aligned.apk')
     ) 'apksigner sign'
