@@ -32,6 +32,9 @@ import java.net.URL;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
+import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -44,7 +47,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class LocalServer {
     public static final int PORT = 37457;
-    public static final String APP_VERSION = "1.9.11";
+    public static final String APP_VERSION = "1.9.12";
     private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/Mextrim/Mex-Player-VK/releases/latest";
     private static final String[] VK_UAS = new String[] {
         "Marusia/1.76.1 (Android 14; ru)",
@@ -1469,7 +1472,9 @@ public class LocalServer {
                 if (blocks <= 0) return "{\"ok\":false,\"error\":\"metadata_empty\"}";
                 byte[] metadata = new byte[blocks * 16];
                 if (!readFully(input, metadata)) return "{\"ok\":false,\"error\":\"metadata_incomplete\"}";
-                String rawMetadata = new String(metadata, StandardCharsets.UTF_8);
+                // ICY servers may send Cyrillic titles as UTF-8 or Windows-1251.
+                // Parse the ASCII ICY framing first, then decode only StreamTitle.
+                String rawMetadata = new String(metadata, StandardCharsets.ISO_8859_1);
                 int marker = rawMetadata.indexOf("StreamTitle=");
                 if (marker < 0) return "{\"ok\":false,\"error\":\"title_missing\"}";
                 int valueStart = marker + "StreamTitle=".length();
@@ -1477,7 +1482,18 @@ public class LocalServer {
                 char quote = rawMetadata.charAt(valueStart++);
                 int valueEnd = rawMetadata.indexOf(quote, valueStart);
                 if (valueEnd < 0) return "{\"ok\":false,\"error\":\"title_invalid\"}";
-                String raw = rawMetadata.substring(valueStart, valueEnd).replace("\u0000", "").trim();
+                byte[] titleBytes = new byte[valueEnd - valueStart];
+                for (int i = 0; i < titleBytes.length; i++) titleBytes[i] = metadata[valueStart + i];
+                String raw;
+                try {
+                    raw = StandardCharsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(titleBytes)).toString();
+                } catch (Exception invalidUtf8) {
+                    raw = new String(titleBytes, Charset.forName("windows-1251"));
+                }
+                raw = raw.replace("\u0000", "").trim();
                 if (raw.isEmpty()) return "{\"ok\":false,\"error\":\"title_empty\"}";
                 int separator = raw.indexOf(" - ");
                 JSONObject result = new JSONObject();
