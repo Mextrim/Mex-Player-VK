@@ -376,7 +376,7 @@ public class MainActivity extends Activity {
             try {
                 webView.onResume();
                 webView.resumeTimers();
-                webView.evaluateJavascript("if (typeof window.ensureBgAudioAlive === 'function') window.ensureBgAudioAlive();", null);
+                webView.evaluateJavascript("if (typeof window.ensureBgAudioAlive === 'function') { window.ensureBgAudioAlive(); setTimeout(window.ensureBgAudioAlive, 250); setTimeout(window.ensureBgAudioAlive, 900); }", null);
             } catch (Exception ignored) {}
         }
     }
@@ -400,8 +400,8 @@ public class MainActivity extends Activity {
             try { nativeEqualizer.release(); } catch (Exception ignored) {}
             nativeEqualizer = null;
         }
-        Intent svc = new Intent(this, AudioService.class);
-        stopService(svc);
+        // AudioService owns the foreground media session and may outlive this
+        // Activity (rotation, task removal, or Android lifecycle recreation).
         if (webView != null) {
             webView.destroy();
             webView = null;
@@ -588,10 +588,16 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void updatePlaybackFull(String title, String artist, boolean playing, boolean isRadio, String cover, long durationSec) {
+            updatePlaybackMetadata(title, artist, isRadio ? "Радио" : "Mex Player", playing, isRadio, cover, durationSec);
+        }
+
+        @JavascriptInterface
+        public void updatePlaybackMetadata(String title, String artist, String stationName, boolean playing, boolean isRadio, String cover, long durationSec) {
             activity.isAudioPlaying = playing;
             Intent svc = new Intent(activity, AudioService.class);
             svc.putExtra(AudioService.EXTRA_TITLE, title);
             svc.putExtra(AudioService.EXTRA_ARTIST, artist);
+            svc.putExtra(AudioService.EXTRA_ALBUM, stationName != null && !stationName.trim().isEmpty() ? stationName : (isRadio ? "Радио" : "Mex Player"));
             svc.putExtra(AudioService.EXTRA_COVER, cover != null ? cover : "");
             svc.putExtra(AudioService.EXTRA_DURATION, durationSec > 0 ? durationSec * 1000L : 0L);
             svc.putExtra(AudioService.EXTRA_PLAYING, playing);
@@ -610,6 +616,7 @@ public class MainActivity extends Activity {
                 autoSync.setAction(MexMediaBrowserService.ACTION_SYNC_WEBVIEW);
                 autoSync.putExtra(AudioService.EXTRA_TITLE, title);
                 autoSync.putExtra(AudioService.EXTRA_ARTIST, artist);
+                autoSync.putExtra(AudioService.EXTRA_ALBUM, stationName);
                 autoSync.putExtra(AudioService.EXTRA_PLAYING, playing);
                 autoSync.putExtra(AudioService.EXTRA_RADIO, isRadio);
                 activity.startService(autoSync);

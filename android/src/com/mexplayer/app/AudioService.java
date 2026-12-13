@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -32,6 +33,7 @@ public class AudioService extends Service {
     public static final int NOTIF_ID = 1001;
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_ARTIST = "artist";
+    public static final String EXTRA_ALBUM = "album";
     public static final String EXTRA_COVER = "cover";
     public static final String EXTRA_DURATION = "duration";
     public static final String EXTRA_PLAYING = "playing";
@@ -42,6 +44,7 @@ public class AudioService extends Service {
     public static final String ACTION_NEXT = "com.mexplayer.app.ACTION_NEXT";
     public static final String ACTION_STOP = "com.mexplayer.app.ACTION_STOP";
     public static final String ACTION_MEDIA_CMD = "com.mexplayer.app.MEDIA_CMD";
+    private static final String PREFS = "mexplayer_background_playback";
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -52,6 +55,7 @@ public class AudioService extends Service {
 
     private volatile String curTitle = "Mex Player";
     private volatile String curArtist = "Воспроизведение";
+    private volatile String curAlbum = "Mex Player";
     private volatile String curCoverUrl = "";
     private volatile long curDurationMs = 0L;
     private volatile boolean curPlaying = false;
@@ -91,6 +95,8 @@ public class AudioService extends Service {
         if (intent != null && intent.getAction() != null) {
             String act = intent.getAction();
             if (ACTION_STOP.equals(act)) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear().apply();
+                curPlaying = false;
                 releaseLocks();
                 isForegroundStarted = false;
                 stopForeground(true);
@@ -103,10 +109,17 @@ public class AudioService extends Service {
             }
         }
 
-        if (intent == null) return START_STICKY;
+        if (intent == null) {
+            restorePlaybackState();
+            if (!curPlaying) return START_NOT_STICKY;
+            acquireLocks();
+            updateSessionAndNotification();
+            return START_STICKY;
+        }
 
         String title = intent.getStringExtra(EXTRA_TITLE);
         String artist = intent.getStringExtra(EXTRA_ARTIST);
+        String album = intent.getStringExtra(EXTRA_ALBUM);
         String cover = intent.getStringExtra(EXTRA_COVER);
         long durMs = intent.getLongExtra(EXTRA_DURATION, 0L);
         boolean playing = intent.getBooleanExtra(EXTRA_PLAYING, false);
@@ -120,10 +133,12 @@ public class AudioService extends Service {
 
         curTitle = title;
         curArtist = artist;
+        curAlbum = album == null || album.trim().isEmpty() ? (radio ? "Радио" : "Mex Player") : album.trim();
         curCoverUrl = cover;
         curDurationMs = durMs;
         curPlaying = playing;
         curRadio = radio;
+        savePlaybackState();
 
         if (playing) {
             mainHandler.removeCallbacks(releaseLockRunnable);
@@ -143,6 +158,29 @@ public class AudioService extends Service {
 
         updateSessionAndNotification();
         return START_STICKY;
+    }
+
+    private void savePlaybackState() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(EXTRA_TITLE, curTitle)
+            .putString(EXTRA_ARTIST, curArtist)
+            .putString(EXTRA_ALBUM, curAlbum)
+            .putString(EXTRA_COVER, curCoverUrl)
+            .putLong(EXTRA_DURATION, curDurationMs)
+            .putBoolean(EXTRA_PLAYING, curPlaying)
+            .putBoolean(EXTRA_RADIO, curRadio)
+            .apply();
+    }
+
+    private void restorePlaybackState() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        curTitle = prefs.getString(EXTRA_TITLE, "Mex Player");
+        curArtist = prefs.getString(EXTRA_ARTIST, "Воспроизведение");
+        curAlbum = prefs.getString(EXTRA_ALBUM, "Mex Player");
+        curCoverUrl = prefs.getString(EXTRA_COVER, "");
+        curDurationMs = prefs.getLong(EXTRA_DURATION, 0L);
+        curPlaying = prefs.getBoolean(EXTRA_PLAYING, false);
+        curRadio = prefs.getBoolean(EXTRA_RADIO, false);
     }
 
     void dispatchMediaCmd(String action) {
@@ -183,7 +221,10 @@ public class AudioService extends Service {
             MediaMetadata.Builder mb = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, curRadio ? ("LIVE • " + curTitle) : curTitle)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, curArtist)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, curRadio ? "Mex Player Радио" : "Mex Player");
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, curRadio ? curAlbum : "Mex Player")
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, curTitle)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, curArtist)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, curRadio ? curAlbum : "Mex Player");
             if (curDurationMs > 0 && !curRadio) {
                 mb.putLong(MediaMetadata.METADATA_KEY_DURATION, curDurationMs);
             }
@@ -263,7 +304,7 @@ public class AudioService extends Service {
 
         b.setContentTitle(curRadio ? ("LIVE • " + curTitle) : curTitle)
             .setContentText(curArtist)
-            .setSubText("Mex Player")
+            .setSubText(curRadio ? curAlbum : "Mex Player")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(pi)
             .setCategory(Notification.CATEGORY_TRANSPORT)

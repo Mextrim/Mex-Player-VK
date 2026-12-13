@@ -1542,53 +1542,43 @@ public class LocalServer {
     private String fetchTvoeFmMetadata() {
         HttpsURLConnection conn = null;
         try {
-            conn = (HttpsURLConnection) new URL("https://tvoefm.fun/stream").openConnection();
+            // Read the station's metadata API instead of opening a second copy of
+            // its endless audio stream and waiting for an ICY metadata interval.
+            conn = (HttpsURLConnection) new URL("https://tvoefm.fun/api/now").openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(7000);
-            conn.setReadTimeout(7000);
-            conn.setRequestProperty("Icy-MetaData", "1");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("User-Agent", "MexPlayer-Android/" + APP_VERSION);
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "{\"ok\":false,\"error\":\"stream_unavailable\"}";
-            int interval = Integer.parseInt(conn.getHeaderField("icy-metaint"));
-            if (interval < 1 || interval > 1000000) return "{\"ok\":false,\"error\":\"metadata_unavailable\"}";
             try (InputStream input = new BufferedInputStream(conn.getInputStream())) {
-                byte[] audio = new byte[interval];
-                if (!readFully(input, audio)) return "{\"ok\":false,\"error\":\"stream_incomplete\"}";
-                int blocks = input.read();
-                if (blocks <= 0) return "{\"ok\":false,\"error\":\"metadata_empty\"}";
-                byte[] metadata = new byte[blocks * 16];
-                if (!readFully(input, metadata)) return "{\"ok\":false,\"error\":\"metadata_incomplete\"}";
-                // ICY servers may send Cyrillic titles as UTF-8 or Windows-1251.
-                // Parse the ASCII ICY framing first, then decode only StreamTitle.
-                String rawMetadata = new String(metadata, StandardCharsets.ISO_8859_1);
-                int marker = rawMetadata.indexOf("StreamTitle=");
-                if (marker < 0) return "{\"ok\":false,\"error\":\"title_missing\"}";
-                int valueStart = marker + "StreamTitle=".length();
-                if (valueStart >= rawMetadata.length()) return "{\"ok\":false,\"error\":\"title_missing\"}";
-                char quote = rawMetadata.charAt(valueStart++);
-                int valueEnd = rawMetadata.indexOf(quote, valueStart);
-                if (valueEnd < 0) return "{\"ok\":false,\"error\":\"title_invalid\"}";
-                byte[] titleBytes = new byte[valueEnd - valueStart];
-                for (int i = 0; i < titleBytes.length; i++) titleBytes[i] = metadata[valueStart + i];
-                String raw;
-                try {
-                    raw = StandardCharsets.UTF_8.newDecoder()
-                        .onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT)
-                        .decode(ByteBuffer.wrap(titleBytes)).toString();
-                } catch (Exception invalidUtf8) {
-                    raw = new String(titleBytes, Charset.forName("windows-1251"));
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    bytes.write(buffer, 0, count);
+                    if (bytes.size() > 256 * 1024) return "{\"ok\":false,\"error\":\"metadata_too_large\"}";
                 }
-                raw = raw.replace("\u0000", "").trim();
-                if (raw.isEmpty()) return "{\"ok\":false,\"error\":\"title_empty\"}";
-                int separator = raw.indexOf(" - ");
+                JSONObject source = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+                String artist = source.optString("artist", "").trim();
+                String title = source.optString("title", "").trim();
+                String raw = source.optString("raw_title", "").trim();
+                if (title.isEmpty() && !raw.isEmpty()) {
+                    int separator = raw.indexOf(" - ");
+                    artist = separator >= 0 ? raw.substring(0, separator).trim() : "";
+                    title = separator >= 0 ? raw.substring(separator + 3).trim() : raw;
+                }
+                if (title.isEmpty()) return "{\"ok\":false,\"error\":\"title_empty\"}";
                 JSONObject result = new JSONObject();
                 result.put("ok", true);
                 result.put("station_id", "tvoefm");
-                result.put("artist", separator >= 0 ? raw.substring(0, separator).trim() : "");
-                result.put("title", separator >= 0 ? raw.substring(separator + 3).trim() : raw);
-                result.put("raw", raw);
+                result.put("artist", artist);
+                result.put("title", title);
+                result.put("raw", raw.isEmpty() ? (artist.isEmpty() ? title : artist + " - " + title) : raw);
+                String cover = source.optString("cover_url", "").trim();
+                if (cover.startsWith("/")) cover = "https://tvoefm.fun" + cover;
+                if (cover.startsWith("https://") || cover.startsWith("http://")) result.put("cover", cover);
                 return result.toString();
             }
         } catch (Exception e) {

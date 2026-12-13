@@ -139,6 +139,7 @@ public class MexMediaBrowserService extends MediaBrowserService {
         if (intent != null && ACTION_SYNC_WEBVIEW.equals(intent.getAction())) {
             String title = intent.getStringExtra(AudioService.EXTRA_TITLE);
             String artist = intent.getStringExtra(AudioService.EXTRA_ARTIST);
+            String album = intent.getStringExtra(AudioService.EXTRA_ALBUM);
             boolean playing = intent.getBooleanExtra(AudioService.EXTRA_PLAYING, false);
             boolean radio = intent.getBooleanExtra(AudioService.EXTRA_RADIO, false);
 
@@ -149,7 +150,7 @@ public class MexMediaBrowserService extends MediaBrowserService {
             updateMetadata(
                 (title != null && !title.isEmpty()) ? title : "Mex Player",
                 (artist != null && !artist.isEmpty()) ? artist : (radio ? "Прямой эфир" : ""),
-                radio ? "Прямой эфир" : "Mex Player",
+                radio ? ((album != null && !album.trim().isEmpty()) ? album : "Радио") : "Mex Player",
                 0
             );
             updatePlaybackState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, 0);

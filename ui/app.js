@@ -108,7 +108,17 @@ function ipcSend(action, payload = {}) {
       if (action === 'track_state') {
         const cov = String(payload.cover || '');
         const durSec = Math.round(Number(payload.duration) || 0);
-        if (window.MexAndroid.updatePlaybackFull) {
+        if (window.MexAndroid.updatePlaybackMetadata) {
+          window.MexAndroid.updatePlaybackMetadata(
+            String(payload.title || 'Mex Player'),
+            String(payload.artist || ''),
+            String(payload.station_name || ''),
+            !!payload.is_playing,
+            !!payload.is_radio,
+            cov,
+            durSec
+          );
+        } else if (window.MexAndroid.updatePlaybackFull) {
           window.MexAndroid.updatePlaybackFull(
             String(payload.title || 'Mex Player'),
             String(payload.artist || ''),
@@ -1789,22 +1799,23 @@ function syncTrackState(playingOverride = null, force = false) {
   const isRadio = !!(currentTrack.isRadio || !currentTrack.duration);
   const currentlyPlaying = playingOverride !== null ? playingOverride : !audio.paused;
 
-  const titleToSend = currentTrack.title;
-  const artistToSend = isRadio
-    ? (currentTrack.album || 'Прямой эфир')
-    : currentTrack.artist;
-
   const dur = isRadio ? 0 : Math.round(audio.duration || currentTrack.duration || 0);
   const curPos = isRadio ? 0 : Math.round(audio.currentTime || 0);
   const stationId = isRadio ? (currentTrack.stationId || String(currentTrack.id || '').replace(/^radio-/, '')) : '';
+  const isTvoeFm = isRadio && stationId === 'tvoefm' && !!currentTrack.radioSongTitle;
+  const titleToSend = isTvoeFm ? currentTrack.radioSongTitle : currentTrack.title;
+  const artistToSend = isRadio
+    ? (isTvoeFm ? (currentTrack.radioArtist || currentTrack.title) : (currentTrack.album || 'Прямой эфир'))
+    : currentTrack.artist;
   const stationObj = stationId ? radioStations.find(s => s.id === stationId) : null;
+  const stationName = isRadio ? (stationObj?.title || currentTrack.stationTitle || currentTrack.title || 'Радио') : '';
   const radioQualityShort = stationObj ? (getStationQuality(stationObj).short || '') : '';
   const coverToSend = (currentTrack.cover && currentTrack.cover.startsWith('http')) ? currentTrack.cover : (getStationPublicLogo(stationId || currentTrack.id) || '');
   const obsCoverToSend = (currentTrack.cover && currentTrack.cover.startsWith('radio_logos/'))
     ? `/${currentTrack.cover}`
     : (coverToSend || currentTrack.cover || '');
 
-  const payloadKey = `${titleToSend}|${artistToSend}|${currentTrack.album || ''}|${coverToSend}|${obsCoverToSend}|${dur}|${currentlyPlaying}|${isRadio}|${radioQualityShort}`;
+  const payloadKey = `${titleToSend}|${artistToSend}|${stationName}|${currentTrack.album || ''}|${coverToSend}|${obsCoverToSend}|${dur}|${currentlyPlaying}|${isRadio}|${radioQualityShort}`;
   if (isRadio && !force && payloadKey === lastSyncedPayloadKey) {
     return;
   }
@@ -1823,6 +1834,7 @@ function syncTrackState(playingOverride = null, force = false) {
     obs_cover: obsCoverToSend,
     is_radio: isRadio,
     station_id: stationId,
+    station_name: stationName,
     quality: radioQualityShort,
     duration: dur,
     current_time: curPos,
@@ -2878,10 +2890,13 @@ function startTvoeFmMetadataPoller(track) {
       const artist = String(data.artist || '').trim();
       if (!title) return;
       const subtitle = artist ? `${artist} — ${title}` : title;
-      if (track.album === subtitle) return;
+      if (track.album === subtitle && (!data.cover || track.cover === data.cover)) return;
       track.radioArtist = artist;
       track.radioSongTitle = title;
       track.album = subtitle;
+      if (typeof data.cover === 'string' && /^https?:\/\//i.test(data.cover)) {
+        track.cover = data.cover;
+      }
       liveRadioTracks.tvoefm = subtitle;
       document.querySelectorAll('.card-item[data-station-id="tvoefm"] .card-subtitle').forEach(el => {
         el.textContent = `Сейчас играет: ${subtitle}`;
