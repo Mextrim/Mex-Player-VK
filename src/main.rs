@@ -2369,7 +2369,9 @@ fn main() {
         .with_url("http://127.0.0.1:37456/");
 
     #[cfg(target_os = "windows")]
-    let builder = builder.with_additional_browser_args("--autoplay-policy=no-user-gesture-required");
+    let builder = builder.with_additional_browser_args(
+        "--autoplay-policy=no-user-gesture-required --disable-features=AudioServiceOutOfProcess,AudioServiceSandbox",
+    );
 
     let webview = builder.build(&window);
 
