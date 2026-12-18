@@ -1278,7 +1278,6 @@ function playTrack(track, playlist = null) {
 
   currentTrack = track;
   radioErrorRetries = 0;
-  applyPlaybackRate();
   recordTrackPlay(track);
   audioErrorRetries = 0;
   if (audioRecoveryTimer) {
@@ -1483,7 +1482,6 @@ function togglePlay() {
     const useFade = appSettings.fadeTransitions !== false && !isMuted && targetVol > 0.02;
     audio.volume = useFade ? 0 : targetVol;
     audio.muted = isMuted;
-    applyPlaybackRate();
     audio.play().then(() => {
       ipcSend('log', { log: `togglePlay: resumed "${currentTrack.title}"` });
       isPlaying = true;
@@ -4994,7 +4992,6 @@ const DEFAULT_APP_SETTINGS = {
   theme: 'midnight',
   startupTab: 'home',
   audioOutputDevice: 'default',
-  playbackRate: 1,
   fadeTransitions: true,
   rememberTrack: true,
   autoplayOnStart: false,
@@ -5066,11 +5063,8 @@ function applyAppSettings() {
   if (elAudioOut && elAudioOut.value !== (appSettings.audioOutputDevice || 'default')) {
     elAudioOut.value = appSettings.audioOutputDevice || 'default';
   }
-  const elRate = document.getElementById('settingPlaybackRate');
-  if (elRate) elRate.value = String(appSettings.playbackRate || 1);
   const elFade = document.getElementById('settingFadeTransitions');
   if (elFade) elFade.checked = appSettings.fadeTransitions !== false;
-  applyPlaybackRate();
   applyAudioOutputDevice(appSettings.audioOutputDevice || 'default');
 }
 
@@ -5098,15 +5092,6 @@ function fadeAudioVolume(fromVol, toVol, durationMs, onDone) {
       if (typeof onDone === 'function') onDone();
     }
   }, stepMs);
-}
-
-function applyPlaybackRate() {
-  if (!audio) return;
-  const isRadio = !!(currentTrack && (currentTrack.isRadio || !currentTrack.duration));
-  const rate = isRadio ? 1 : (Number(appSettings.playbackRate) || 1);
-  try {
-    audio.playbackRate = Math.max(0.5, Math.min(2, rate));
-  } catch (_) {}
 }
 
 async function copyCurrentTrackTitle() {
