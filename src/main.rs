@@ -2136,6 +2136,62 @@ fn fetch_vk_full_data(app_dir: PathBuf, mut session: VkSession, proxy: tao::even
     });
 }
 
+#[cfg(target_os = "windows")]
+fn apply_window_icon(window: &tao::window::Window) {
+    use tao::platform::windows::WindowExtWindows;
+
+    const IMAGE_ICON: u32 = 1;
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_SMALL: usize = 0;
+    const ICON_BIG: usize = 1;
+    const SM_CXICON: i32 = 11;
+    const SM_CYICON: i32 = 12;
+    const SM_CXSMICON: i32 = 49;
+    const SM_CYSMICON: i32 = 50;
+    const LR_DEFAULTCOLOR: u32 = 0x0000;
+
+    extern "system" {
+        fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
+        fn GetSystemMetrics(n_index: i32) -> i32;
+        fn LoadImageW(
+            h_inst: isize,
+            name: *const u16,
+            u_type: u32,
+            cx: i32,
+            cy: i32,
+            fu_load: u32,
+        ) -> isize;
+        fn SendMessageW(h_wnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
+    }
+
+    let hwnd = window.hwnd() as isize;
+    if hwnd == 0 {
+        return;
+    }
+
+    unsafe {
+        let h_inst = GetModuleHandleW(std::ptr::null());
+        if h_inst == 0 {
+            return;
+        }
+        let icon_name = 1usize as *const u16; // MAKEINTRESOURCEW(1) matching build.rs
+
+        let big_w = GetSystemMetrics(SM_CXICON).max(32);
+        let big_h = GetSystemMetrics(SM_CYICON).max(32);
+        let small_w = GetSystemMetrics(SM_CXSMICON).max(16);
+        let small_h = GetSystemMetrics(SM_CYSMICON).max(16);
+
+        let h_big = LoadImageW(h_inst, icon_name, IMAGE_ICON, big_w, big_h, LR_DEFAULTCOLOR);
+        if h_big != 0 {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big);
+        }
+        let h_small = LoadImageW(h_inst, icon_name, IMAGE_ICON, small_w, small_h, LR_DEFAULTCOLOR);
+        if h_small != 0 {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small);
+        }
+    }
+}
+
 fn main() {
     let exe_dir = std::env::current_exe()
         .ok()
@@ -2234,6 +2290,9 @@ fn main() {
         .with_min_inner_size(LogicalSize::new(360.0, 140.0))
         .build(&event_loop)
         .expect("Failed to create application window");
+
+    #[cfg(target_os = "windows")]
+    apply_window_icon(&window);
 
     let p = proxy.clone();
     let state_ref = obs_state.clone();
