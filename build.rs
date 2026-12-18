@@ -96,6 +96,26 @@ fn main() {
         return;
     }
 
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+
+    if target_env == "msvc" {
+        let res_path = out_dir.join("mexplayer_icon.res");
+        let rc_cmd = find_msvc_rc_exe();
+        if let Some(rc_bin) = rc_cmd {
+            if let Ok(status) = Command::new(rc_bin)
+                .args(["/nologo", "/fo"])
+                .arg(&res_path)
+                .arg(&rc_path)
+                .status()
+            {
+                if status.success() && res_path.exists() {
+                    println!("cargo:rustc-link-arg={}", res_path.display());
+                    return;
+                }
+            }
+        }
+    }
+
     if let Ok(status) = Command::new("windres")
         .args(["--input-format=rc", "--output-format=coff"])
         .arg(&rc_path)
@@ -106,4 +126,22 @@ fn main() {
             println!("cargo:rustc-link-arg={}", obj_path.display());
         }
     }
+}
+
+fn find_msvc_rc_exe() -> Option<PathBuf> {
+    if let Ok(status) = Command::new("rc.exe").arg("/?").output() {
+        if status.status.success() || !status.stdout.is_empty() || !status.stderr.is_empty() {
+            return Some(PathBuf::from("rc.exe"));
+        }
+    }
+
+    let kits_root = PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    let entries = fs::read_dir(kits_root).ok()?;
+    let mut candidates: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path().join("x64").join("rc.exe"))
+        .filter(|p| p.is_file())
+        .collect();
+    candidates.sort();
+    candidates.pop()
 }

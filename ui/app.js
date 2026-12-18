@@ -3843,7 +3843,7 @@ async function chooseDownloadFolder(button) {
     const info = await response.json();
     if (!info.ok) throw new Error(info.error || 'Не удалось выбрать папку');
     renderDownloadFolderInfo(info);
-    if (!info.cancelled) showToast('Папка для скачивания сохранена', 'fa-solid fa-folder-check');
+    if (!info.cancelled) showToast('Папка для скачивания сохранена', 'fa-solid fa-circle-check');
   } catch (error) {
     showToast(error.message || 'Не удалось выбрать папку', 'fa-solid fa-triangle-exclamation');
   } finally {
