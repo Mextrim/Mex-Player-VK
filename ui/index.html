@@ -1022,6 +1022,32 @@
 
             <div class="setting-row">
               <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-gauge-high"></i> Скорость воспроизведения</div>
+                <div class="setting-sub">Для обычных треков и локальных файлов (радио всегда играет в 1×)</div>
+              </div>
+              <select class="setting-select" id="settingPlaybackRate" onchange="updateAppSetting('playbackRate', parseFloat(this.value) || 1)">
+                <option value="0.5">0.5×</option>
+                <option value="0.75">0.75×</option>
+                <option value="1" selected>1× (обычная)</option>
+                <option value="1.25">1.25×</option>
+                <option value="1.5">1.5×</option>
+                <option value="2">2×</option>
+              </select>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-wave-square"></i> Плавная пауза и старт (Fade)</div>
+                <div class="setting-sub">Мягкое затухание и нарастание громкости при нажатии паузы/воспроизведения</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="settingFadeTransitions" checked onchange="updateAppSetting('fadeTransitions', this.checked)">
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
                 <div class="setting-label"><i class="fa-solid fa-bell"></i> Всплывающие уведомления</div>
                 <div class="setting-sub">Показывать подсказки о переключении режимов и сохранении настроек</div>
               </div>
@@ -1035,6 +1061,39 @@
           <div class="settings-footer-actions">
             <button class="btn-ghost" onclick="resetAppSettings()">
               <i class="fa-solid fa-rotate-left"></i> Сбросить настройки
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-card" id="statsSettingsCard" style="margin-bottom:20px">
+          <div class="settings-card-header">
+            <div class="settings-icon-badge" style="background:linear-gradient(135deg,#a855f7,#ec4899)">
+              <i class="fa-solid fa-chart-column"></i>
+            </div>
+            <div>
+              <h3 class="settings-card-title">Твоя статистика</h3>
+              <p class="settings-card-desc">Считается локально на этом ПК: прослушанные треки, время и топ любимых.</p>
+            </div>
+          </div>
+
+          <div id="listeningStatsContainer" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px;">
+            <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:14px;">
+              <div style="font-size:12px;color:var(--text-dim);margin-bottom:4px;"><i class="fa-solid fa-play"></i> Треков запущено</div>
+              <div id="statTotalPlays" style="font-size:24px;font-weight:700;">0</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:14px;">
+              <div style="font-size:12px;color:var(--text-dim);margin-bottom:4px;"><i class="fa-solid fa-clock"></i> Время с музыкой</div>
+              <div id="statTotalTime" style="font-size:24px;font-weight:700;">0 мин</div>
+            </div>
+          </div>
+
+          <div id="statTopTracks" style="font-size:13px;color:var(--text-dim);margin-bottom:14px;">
+            Пока нет данных — включи пару треков!
+          </div>
+
+          <div class="settings-footer-actions">
+            <button class="btn-ghost" onclick="resetListeningStats()">
+              <i class="fa-solid fa-trash"></i> Сбросить статистику
             </button>
           </div>
         </div>
@@ -1239,6 +1298,10 @@
     <!-- Right: Tools & Volume -->
     <div class="player-right">
       <button class="speed-pill-btn" id="btnRadioQuality" style="display:none" title="Качество потока" onclick="openRadioQualityMenu(currentTrack && currentTrack.stationId, this)"></button>
+
+      <button class="ctrl-btn" id="btnCopyTrack" title="Копировать название трека (Ctrl+C)" onclick="copyCurrentTrackTitle()">
+        <i class="fa-solid fa-copy"></i>
+      </button>
 
       <button class="ctrl-btn" id="btnQueueToggle" title="Очередь воспроизведения" onclick="toggleQueueDrawer()">
         <i class="fa-solid fa-list-ol"></i>

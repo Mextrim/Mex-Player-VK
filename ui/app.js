@@ -1278,6 +1278,8 @@ function playTrack(track, playlist = null) {
 
   currentTrack = track;
   radioErrorRetries = 0;
+  applyPlaybackRate();
+  recordTrackPlay(track);
   audioErrorRetries = 0;
   if (audioRecoveryTimer) {
     clearTimeout(audioRecoveryTimer);
@@ -1476,19 +1478,32 @@ function togglePlay() {
     if (audioCtx && audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
     }
-    audio.volume = isMuted ? 0 : volume;
+    clearVolumeFade();
+    const targetVol = isMuted ? 0 : volume;
+    const useFade = appSettings.fadeTransitions !== false && !isMuted && targetVol > 0.02;
+    audio.volume = useFade ? 0 : targetVol;
     audio.muted = isMuted;
+    applyPlaybackRate();
     audio.play().then(() => {
       ipcSend('log', { log: `togglePlay: resumed "${currentTrack.title}"` });
       isPlaying = true;
       updatePlayerUI();
       syncTrackState(true);
+      if (useFade) fadeAudioVolume(0, targetVol, 280);
     }).catch(e => {
       ipcSend('log', { log: `togglePlay error: ${e.message}` });
       console.error(e);
     });
   } else {
-    audio.pause();
+    const useFade = appSettings.fadeTransitions !== false && !isMuted && audio.volume > 0.02;
+    if (useFade) {
+      fadeAudioVolume(audio.volume, 0, 220, () => {
+        audio.pause();
+        audio.volume = isMuted ? 0 : volume;
+      });
+    } else {
+      audio.pause();
+    }
     ipcSend('log', { log: `togglePlay: paused "${currentTrack.title}"` });
     isPlaying = false;
     stopActiveRadioPoller();
@@ -4908,6 +4923,8 @@ window.addEventListener('keydown', (e) => {
     toggleMute();
   } else if (e.code === 'KeyF') {
     toggleMiniPlayer();
+  } else if (e.code === 'KeyC' && e.ctrlKey && !String(window.getSelection() || '').trim()) {
+    copyCurrentTrackTitle();
   } else if (e.code === 'Escape') {
     hideDownloadPill();
     closeRadioQualityMenu();
@@ -4977,6 +4994,8 @@ const DEFAULT_APP_SETTINGS = {
   theme: 'midnight',
   startupTab: 'home',
   audioOutputDevice: 'default',
+  playbackRate: 1,
+  fadeTransitions: true,
   rememberTrack: true,
   autoplayOnStart: false,
   compactMode: false,
@@ -5047,8 +5066,161 @@ function applyAppSettings() {
   if (elAudioOut && elAudioOut.value !== (appSettings.audioOutputDevice || 'default')) {
     elAudioOut.value = appSettings.audioOutputDevice || 'default';
   }
+  const elRate = document.getElementById('settingPlaybackRate');
+  if (elRate) elRate.value = String(appSettings.playbackRate || 1);
+  const elFade = document.getElementById('settingFadeTransitions');
+  if (elFade) elFade.checked = appSettings.fadeTransitions !== false;
+  applyPlaybackRate();
   applyAudioOutputDevice(appSettings.audioOutputDevice || 'default');
 }
+
+let volumeFadeTimer = null;
+function clearVolumeFade() {
+  if (volumeFadeTimer) {
+    clearInterval(volumeFadeTimer);
+    volumeFadeTimer = null;
+  }
+}
+
+function fadeAudioVolume(fromVol, toVol, durationMs, onDone) {
+  clearVolumeFade();
+  const steps = 12;
+  const stepMs = Math.max(12, Math.round(durationMs / steps));
+  let step = 0;
+  audio.volume = Math.max(0, Math.min(1, fromVol));
+  volumeFadeTimer = setInterval(() => {
+    step++;
+    const t = Math.min(1, step / steps);
+    const eased = fromVol + (toVol - fromVol) * t;
+    audio.volume = Math.max(0, Math.min(1, eased));
+    if (step >= steps) {
+      clearVolumeFade();
+      if (typeof onDone === 'function') onDone();
+    }
+  }, stepMs);
+}
+
+function applyPlaybackRate() {
+  if (!audio) return;
+  const isRadio = !!(currentTrack && (currentTrack.isRadio || !currentTrack.duration));
+  const rate = isRadio ? 1 : (Number(appSettings.playbackRate) || 1);
+  try {
+    audio.playbackRate = Math.max(0.5, Math.min(2, rate));
+  } catch (_) {}
+}
+
+async function copyCurrentTrackTitle() {
+  if (!currentTrack || !currentTrack.title) {
+    showToast('Сейчас ничего не играет', 'fa-solid fa-music');
+    return;
+  }
+  const artist = (currentTrack.artist || '').trim();
+  const title = (currentTrack.title || '').trim();
+  const text = artist ? `${artist} — ${title}` : title;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    showToast(`Скопировано: ${text}`, 'fa-solid fa-copy', true);
+  } catch (_) {
+    showToast('Не удалось скопировать название', 'fa-solid fa-triangle-exclamation', true);
+  }
+}
+
+const STATS_STORAGE_KEY = 'vkplayer_listening_stats';
+let listeningStats = { totalPlays: 0, totalSeconds: 0, tracks: {} };
+let statsTickCounter = 0;
+
+function loadListeningStats() {
+  try {
+    const raw = safeStorage.get(STATS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      listeningStats = {
+        totalPlays: Number(parsed.totalPlays) || 0,
+        totalSeconds: Number(parsed.totalSeconds) || 0,
+        tracks: parsed.tracks && typeof parsed.tracks === 'object' ? parsed.tracks : {}
+      };
+    }
+  } catch (_) {}
+  renderListeningStats();
+}
+
+function saveListeningStats() {
+  try {
+    safeStorage.set(STATS_STORAGE_KEY, JSON.stringify(listeningStats));
+  } catch (_) {}
+}
+
+function recordTrackPlay(track) {
+  if (!track || !track.title) return;
+  listeningStats.totalPlays += 1;
+  const label = track.artist ? `${track.artist} — ${track.title}` : track.title;
+  listeningStats.tracks[label] = (listeningStats.tracks[label] || 0) + 1;
+  // Keep top 50 entries so localStorage stays tiny
+  const entries = Object.entries(listeningStats.tracks);
+  if (entries.length > 50) {
+    entries.sort((a, b) => b[1] - a[1]);
+    listeningStats.tracks = Object.fromEntries(entries.slice(0, 50));
+  }
+  saveListeningStats();
+  renderListeningStats();
+}
+
+function formatListeningDuration(totalSec) {
+  const mins = Math.floor((totalSec || 0) / 60);
+  if (mins < 60) return `${mins} мин`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h} ч ${m} мин`;
+}
+
+function renderListeningStats() {
+  const elPlays = document.getElementById('statTotalPlays');
+  if (elPlays) elPlays.textContent = String(listeningStats.totalPlays);
+  const elTime = document.getElementById('statTotalTime');
+  if (elTime) elTime.textContent = formatListeningDuration(listeningStats.totalSeconds);
+  const elTop = document.getElementById('statTopTracks');
+  if (elTop) {
+    const top = Object.entries(listeningStats.tracks)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3);
+    if (!top.length) {
+      elTop.textContent = 'Пока нет данных — включи пару треков!';
+    } else {
+      elTop.innerHTML = '<div style="margin-bottom:6px;font-weight:600;color:var(--text);">Топ любимых:</div>' +
+        top.map(([name, count], idx) =>
+          `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05);"><span>${idx + 1}. ${escapeHtml(name)}</span><span style="color:var(--accent);font-weight:600;">${count}×</span></div>`
+        ).join('');
+    }
+  }
+}
+
+function resetListeningStats() {
+  listeningStats = { totalPlays: 0, totalSeconds: 0, tracks: {} };
+  saveListeningStats();
+  renderListeningStats();
+  showToast('Статистика сброшена', 'fa-solid fa-trash', true);
+}
+
+setInterval(() => {
+  if (isPlaying && audio && !audio.paused) {
+    listeningStats.totalSeconds += 1;
+    statsTickCounter++;
+    if (statsTickCounter >= 15) {
+      statsTickCounter = 0;
+      saveListeningStats();
+      renderListeningStats();
+    }
+  }
+}, 1000);
 
 async function applyAudioOutputDevice(deviceId) {
   const rawId = deviceId || 'default';
@@ -5358,6 +5530,7 @@ function initApp() {
   loadAppSettings();
   applyAppSettings();
   refreshAudioOutputDevices(false);
+  loadListeningStats();
 
   // Initialize audio volume and unmute state
   audio.volume = volume;
