@@ -961,6 +961,21 @@
               </select>
             </div>
 
+            <div class="setting-row" id="audioOutputSettingRow">
+              <div class="setting-info">
+                <div class="setting-label"><i class="fa-solid fa-volume-high"></i> Устройство вывода звука</div>
+                <div class="setting-sub">Выберите динамики, наушники или виртуальный кабель (например, для OBS)</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;max-width:340px;">
+                <select class="setting-select" id="settingAudioOutput" style="min-width:190px;max-width:290px;" onchange="setAudioOutputDevice(this.value)">
+                  <option value="default">По умолчанию (система)</option>
+                </select>
+                <button class="btn-ghost" type="button" onclick="refreshAudioOutputDevices(true)" title="Обновить список устройств" style="padding:8px 10px;flex-shrink:0;">
+                  <i class="fa-solid fa-rotate"></i>
+                </button>
+              </div>
+            </div>
+
             <div class="setting-row">
               <div class="setting-info">
                 <div class="setting-label"><i class="fa-solid fa-clock-rotate-left"></i> Запоминать последний трек</div>

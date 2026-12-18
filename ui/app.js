@@ -1240,6 +1240,7 @@ function initAudioContext() {
   try {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     audioCtx = new AudioContext();
+    applyAudioOutputDevice(appSettings && appSettings.audioOutputDevice);
   } catch (err) {
     console.warn('AudioContext init error:', err);
   }
@@ -2272,7 +2273,10 @@ function initAudioNodes() {
   }
   try {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!audioCtx) audioCtx = new AudioContextClass();
+    if (!audioCtx) {
+      audioCtx = new AudioContextClass();
+      applyAudioOutputDevice(appSettings && appSettings.audioOutputDevice);
+    }
     if (audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
     }
@@ -4972,6 +4976,7 @@ async function pasteFromClipboard() {
 const DEFAULT_APP_SETTINGS = {
   theme: 'midnight',
   startupTab: 'home',
+  audioOutputDevice: 'default',
   rememberTrack: true,
   autoplayOnStart: false,
   compactMode: false,
@@ -5038,6 +5043,118 @@ function applyAppSettings() {
   if (elAnim) elAnim.checked = appSettings.animations !== false;
   const elToasts = document.getElementById('settingToasts');
   if (elToasts) elToasts.checked = appSettings.toasts !== false;
+  const elAudioOut = document.getElementById('settingAudioOutput');
+  if (elAudioOut && elAudioOut.value !== (appSettings.audioOutputDevice || 'default')) {
+    elAudioOut.value = appSettings.audioOutputDevice || 'default';
+  }
+  applyAudioOutputDevice(appSettings.audioOutputDevice || 'default');
+}
+
+async function applyAudioOutputDevice(deviceId) {
+  const rawId = deviceId || 'default';
+  const sinkId = rawId === 'default' ? '' : rawId;
+  let applied = false;
+
+  if (audio && typeof audio.setSinkId === 'function') {
+    try {
+      await audio.setSinkId(sinkId);
+      applied = true;
+    } catch (err) {
+      console.warn('audio.setSinkId error:', err);
+      if (sinkId !== '') {
+        try { await audio.setSinkId(''); } catch (_) {}
+      }
+    }
+  }
+
+  if (audioCtx && typeof audioCtx.setSinkId === 'function') {
+    try {
+      await audioCtx.setSinkId(sinkId);
+      applied = true;
+    } catch (err) {
+      console.warn('audioCtx.setSinkId error:', err);
+      if (sinkId !== '') {
+        try { await audioCtx.setSinkId(''); } catch (_) {}
+      }
+    }
+  }
+
+  return applied;
+}
+
+async function refreshAudioOutputDevices(showFeedback = false) {
+  const select = document.getElementById('settingAudioOutput');
+  if (!select) return;
+
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+    const row = document.getElementById('audioOutputSettingRow');
+    if (row) row.style.display = 'none';
+    return;
+  }
+
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const outputs = devices.filter(d => d.kind === 'audiooutput');
+    const savedId = appSettings.audioOutputDevice || 'default';
+
+    select.innerHTML = '';
+    const defaultOpt = document.createElement('option');
+    defaultOpt.value = 'default';
+    defaultOpt.textContent = 'По умолчанию (система)';
+    select.appendChild(defaultOpt);
+
+    const seen = new Set(['default']);
+    let idx = 1;
+    outputs.forEach(dev => {
+      const id = dev.deviceId || '';
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      const opt = document.createElement('option');
+      opt.value = id;
+      const label = (dev.label || '').trim();
+      opt.textContent = label || `Устройство вывода ${idx++}`;
+      select.appendChild(opt);
+    });
+
+    if (seen.has(savedId)) {
+      select.value = savedId;
+    } else {
+      select.value = 'default';
+    }
+
+    if (showFeedback) {
+      showToast(`Найдено устройств вывода: ${Math.max(1, outputs.length)}`, 'fa-solid fa-volume-high');
+    }
+  } catch (err) {
+    console.warn('enumerateDevices error:', err);
+    if (showFeedback) {
+      showToast('Не удалось обновить список устройств вывода', 'fa-solid fa-triangle-exclamation', true);
+    }
+  }
+}
+
+async function setAudioOutputDevice(deviceId) {
+  const targetId = deviceId || 'default';
+  appSettings.audioOutputDevice = targetId;
+  saveAppSettings();
+
+  const ok = await applyAudioOutputDevice(targetId);
+  const select = document.getElementById('settingAudioOutput');
+  const label = select && select.selectedOptions && select.selectedOptions[0]
+    ? select.selectedOptions[0].textContent
+    : 'По умолчанию (система)';
+
+  if (ok || targetId === 'default') {
+    showToast(`Вывод звука: ${label}`, 'fa-solid fa-volume-high', true);
+  } else {
+    showToast('Выбранное устройство недоступно для переключения', 'fa-solid fa-triangle-exclamation', true);
+  }
+}
+
+if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
+  navigator.mediaDevices.addEventListener('devicechange', () => {
+    refreshAudioOutputDevices(false);
+  });
 }
 
 function setAppTheme(themeName) {
@@ -5240,6 +5357,7 @@ function initApp() {
 
   loadAppSettings();
   applyAppSettings();
+  refreshAudioOutputDevices(false);
 
   // Initialize audio volume and unmute state
   audio.volume = volume;
